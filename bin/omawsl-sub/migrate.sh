@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OMAWSL_ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+[[ -n "${_OMAWSL_MIGRATE_SOURCED:-}" ]] && return 0
+_OMAWSL_MIGRATE_SOURCED=1
+
+_OMAWSL_MIGRATE_SUB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OMAWSL_ROOT_DIR="$(cd "$_OMAWSL_MIGRATE_SUB_DIR/../.." && pwd)"
 # shellcheck source=../../install/lib.sh
 source "$OMAWSL_ROOT_DIR/install/lib.sh"
 
@@ -32,11 +35,13 @@ omawsl_migration_timestamps() {
 # 0 if it's never been written (nothing has ever "completed" a migration
 # baseline for this user yet).
 omawsl_last_migrated_timestamp() {
-  local file; file="$(omawsl_choices_dir)/version"
+  local file val=""
+  file="$(omawsl_choices_dir)/version"
   if [[ -f "$file" ]]; then
-    cat "$file"
+    IFS= read -r val < "$file" || true
+    printf '%s\n' "$val"
   else
-    echo 0
+    printf '0\n'
   fi
 }
 

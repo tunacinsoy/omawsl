@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OMAWSL_ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+[[ -n "${_OMAWSL_UPDATE_SOURCED:-}" ]] && return 0
+_OMAWSL_UPDATE_SOURCED=1
+
+_OMAWSL_UPDATE_SUB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OMAWSL_ROOT_DIR="$(cd "$_OMAWSL_UPDATE_SUB_DIR/../.." && pwd)"
 # shellcheck source=../../install/lib.sh
 source "$OMAWSL_ROOT_DIR/install/lib.sh"
 # shellcheck source=migrate.sh
-source "$SCRIPT_DIR/migrate.sh"
+source "$_OMAWSL_UPDATE_SUB_DIR/migrate.sh"
 # shellcheck source=orphan-tools.sh
-source "$SCRIPT_DIR/orphan-tools.sh"
+source "$_OMAWSL_UPDATE_SUB_DIR/orphan-tools.sh"
 
 # omawsl_update
 # Entry point for `bin/omawsl update` (design spec §14, §4): git pull
@@ -104,5 +107,5 @@ omawsl_update() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
-  omawsl_update
+  omawsl_update "$@"
 fi
