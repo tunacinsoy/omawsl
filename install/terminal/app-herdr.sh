@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=../lib.sh
-source "$SCRIPT_DIR/../lib.sh"
+[[ -n "${_OMAWSL_APP_HERDR_SOURCED:-}" ]] && return 0
+_OMAWSL_APP_HERDR_SOURCED=1
 
-# Resolved once, at source time: bin/omawsl-sub/theme.sh and
-# multiplexer.sh source this file too, and every omawsl script reassigns
-# SCRIPT_DIR at its own top - by the time a function below runs, SCRIPT_DIR
-# may point somewhere else entirely.
-OMAWSL_HERDR_REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+_OMAWSL_HERDR_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../lib.sh
+source "$_OMAWSL_HERDR_SCRIPT_DIR/../lib.sh"
+
+OMAWSL_HERDR_REPO_ROOT="$(cd "$_OMAWSL_HERDR_SCRIPT_DIR/../.." && pwd)"
 
 # omawsl_herdr_install_steps
 # The actual install command, no guard - same split rationale as
@@ -45,9 +44,12 @@ omawsl_herdr_apply_theme() {
   local config_file="$HOME/.config/herdr/config.toml"
   [[ -f "$config_file" ]] || return 0
   grep -qE '^name = "' "$config_file" || return 0
-  local herdr_theme
+  local herdr_theme tmp
   herdr_theme="$(omawsl_herdr_theme_name "$1")"
-  sed -i -E "s/^name = \".*\"/name = \"$herdr_theme\"/" "$config_file"
+  tmp="$(mktemp)"
+  sed -E "s/^name = \".*\"/name = \"$herdr_theme\"/" "$config_file" > "$tmp"
+  cat "$tmp" > "$config_file"
+  rm -f "$tmp"
   if command -v herdr &>/dev/null; then
     herdr server reload-config >/dev/null 2>&1 || true
   fi
@@ -269,7 +271,14 @@ omawsl_herdr_setup_notifications() {
 # one place that always reflects the last theme picked. Empty when zellij
 # has no config.
 omawsl_zellij_current_theme() {
-  sed -nE 's/^theme "(.*)"/\1/p' "$HOME/.config/zellij/config.kdl" 2>/dev/null | head -n1
+  local config_file="$HOME/.config/zellij/config.kdl" line
+  [[ -f "$config_file" ]] || return 0
+  while IFS= read -r line; do
+    if [[ "$line" =~ ^theme\ \"([^\"]*)\" ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+      return 0
+    fi
+  done < "$config_file"
 }
 
 # omawsl_install_herdr_config

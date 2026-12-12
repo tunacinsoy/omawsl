@@ -213,3 +213,12 @@ EOF
   [[ "$output" == *"workbench.colorCustomizations"*"spans several lines"* ]]
   [ "$(cat "$settings")" = "$before" ]
 }
+
+@test "omawsl_json_set_string_value preserves backslashes in a JSONC value without awk escape corruption" {
+  local settings="$BATS_TEST_TMPDIR/settings.json"
+  printf '{\n  // windows path\n  "editor.fontSize": 14\n}\n' > "$settings"
+  run omawsl_json_set_string_value "$settings" "custom.path" 'C:\Users\new\tab'
+  [ "$status" -eq 0 ]
+  grep -qF '// windows path' "$settings"
+  [ "$(omawsl_strip_jsonc_comments "$settings" | jq -r '.["custom.path"]')" = 'C:\Users\new\tab' ]
+}
