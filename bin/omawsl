@@ -2,28 +2,6 @@
 set -euo pipefail
 
 OMAWSL_ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=../install/lib.sh
-source "$OMAWSL_ROOT_DIR/install/lib.sh"
-# shellcheck source=omawsl-sub/theme.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/theme.sh"
-# shellcheck source=omawsl-sub/items.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/items.sh"
-# shellcheck source=omawsl-sub/migrate.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/migrate.sh"
-# shellcheck source=omawsl-sub/update.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/update.sh"
-# shellcheck source=omawsl-sub/uninstall.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/uninstall.sh"
-# shellcheck source=omawsl-sub/install.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/install.sh"
-# shellcheck source=omawsl-sub/doctor.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/doctor.sh"
-# shellcheck source=omawsl-sub/multiplexer.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/multiplexer.sh"
-# shellcheck source=omawsl-sub/notifications.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/notifications.sh"
-# shellcheck source=omawsl-sub/keys.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/keys.sh"
 
 omawsl_usage() {
   cat <<'EOF'
@@ -54,48 +32,32 @@ Commands:
 EOF
 }
 
+# Lazily loads only the subcommand needed so invoking `omawsl` doesn't pay to
+# source every subcommand and installer up front.
+_omawsl_dispatch() {
+  local sub_script="$1" fn="$2"; shift 2
+  # shellcheck source=/dev/null
+  source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/$sub_script"
+  "$fn" "$@"
+}
+
 omawsl_main() {
   local cmd="${1:-}"
   case "$cmd" in
-    theme)
-      shift
-      omawsl_theme_command "$@"
-      ;;
-    update)
-      shift
-      omawsl_update "$@"
-      ;;
-    migrate)
-      omawsl_migrate
-      ;;
-    install)
-      shift
-      omawsl_install_command "$@"
-      ;;
-    uninstall)
-      shift
-      omawsl_uninstall_command "$@"
-      ;;
-    doctor)
-      omawsl_doctor
-      ;;
-    multiplexer)
-      shift
-      omawsl_multiplexer_command "$@"
-      ;;
-    notifications)
-      shift
-      omawsl_notifications_command "$@"
-      ;;
-    keys)
-      shift
-      omawsl_keys_command "$@"
-      ;;
+    theme)         shift; _omawsl_dispatch theme.sh         omawsl_theme_command "$@" ;;
+    update)        shift; _omawsl_dispatch update.sh        omawsl_update "$@" ;;
+    migrate)              _omawsl_dispatch migrate.sh       omawsl_migrate ;;
+    install)       shift; _omawsl_dispatch install.sh       omawsl_install_command "$@" ;;
+    uninstall)     shift; _omawsl_dispatch uninstall.sh     omawsl_uninstall_command "$@" ;;
+    doctor)               _omawsl_dispatch doctor.sh        omawsl_doctor ;;
+    multiplexer)   shift; _omawsl_dispatch multiplexer.sh   omawsl_multiplexer_command "$@" ;;
+    notifications) shift; _omawsl_dispatch notifications.sh omawsl_notifications_command "$@" ;;
+    keys)          shift; _omawsl_dispatch keys.sh          omawsl_keys_command "$@" ;;
     ""|-h|--help)
       omawsl_usage
       ;;
     *)
-      echo "omawsl: unknown command '$cmd'" >&2
+      printf "omawsl: unknown command '%s'\n" "$cmd" >&2
       omawsl_usage >&2
       exit 1
       ;;

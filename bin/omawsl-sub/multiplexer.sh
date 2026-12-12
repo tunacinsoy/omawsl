@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OMAWSL_ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+[[ -n "${_OMAWSL_MULTIPLEXER_SOURCED:-}" ]] && return 0
+_OMAWSL_MULTIPLEXER_SOURCED=1
+
+_OMAWSL_MULTIPLEXER_SUB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OMAWSL_ROOT_DIR="$(cd "$_OMAWSL_MULTIPLEXER_SUB_DIR/../.." && pwd)"
 # shellcheck source=../../install/lib.sh
 source "$OMAWSL_ROOT_DIR/install/lib.sh"
 # shellcheck source=../../install/terminal/app-herdr.sh

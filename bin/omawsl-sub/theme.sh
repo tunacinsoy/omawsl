@@ -1,91 +1,92 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OMAWSL_ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+[[ -n "${_OMAWSL_THEME_SOURCED:-}" ]] && return 0
+_OMAWSL_THEME_SOURCED=1
+
+_OMAWSL_THEME_SUB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OMAWSL_ROOT_DIR="$(cd "$_OMAWSL_THEME_SUB_DIR/../.." && pwd)"
 # shellcheck source=../../install/lib.sh
 source "$OMAWSL_ROOT_DIR/install/lib.sh"
 # shellcheck source=windows-terminal.sh
-source "$SCRIPT_DIR/windows-terminal.sh"
+source "$_OMAWSL_THEME_SUB_DIR/windows-terminal.sh"
 # shellcheck source=../../install/terminal/app-herdr.sh
 source "$OMAWSL_ROOT_DIR/install/terminal/app-herdr.sh"
 # shellcheck source=../../themes/set-vscode-theme.sh
 source "$OMAWSL_ROOT_DIR/themes/set-vscode-theme.sh"
 
+declare -ga _OMAWSL_THEMES=(
+  catppuccin
+  dracula
+  everforest
+  gruvbox
+  kanagawa
+  matte-black
+  nord
+  one-dark
+  osaka-jade
+  ristretto
+  rose-pine
+  solarized
+  tokyo-night
+)
+
+# Themes that map to a built-in opencode preset (opencode.ai/docs/themes/).
+declare -gA _OMAWSL_OPENCODE_PRESET=(
+  [tokyo-night]=tokyonight
+  [everforest]=everforest
+  [catppuccin]=catppuccin
+  [gruvbox]=gruvbox
+  [kanagawa]=kanagawa
+  [nord]=nord
+  [one-dark]=one-dark
+)
+
 # omawsl_theme_names
-# omawsl's own theme set, alphabetical: Omakub's original ten (design spec
-# §11) plus Dracula, One Dark and Solarized (v1.1).
 omawsl_theme_names() {
-  cat <<'EOF'
-catppuccin
-dracula
-everforest
-gruvbox
-kanagawa
-matte-black
-nord
-one-dark
-osaka-jade
-ristretto
-rose-pine
-solarized
-tokyo-night
-EOF
+  printf '%s\n' "${_OMAWSL_THEMES[@]}"
 }
 
 # omawsl_theme_is_valid <folder_name>
-# Reads the names as a string, not through a pipe: under pipefail, `grep -q`
-# quitting early can kill the writer with SIGPIPE and turn a match into a
-# miss (tests/grep_sigpipe_test.bats).
+# Captures omawsl_theme_names into a string (avoiding SIGPIPE under pipefail)
+# and checks membership in pure bash with zero external forks.
 omawsl_theme_is_valid() {
-  grep -qx "$1" <<< "$(omawsl_theme_names)"
+  local name="$1"
+  [[ -n "$name" ]] || return 1
+  local names
+  names="$(omawsl_theme_names)"
+  [[ $'\n'"$names"$'\n' == *$'\n'"$name"$'\n'* ]]
 }
 
 # omawsl_theme_display_name <folder_name>
-# Title-cases a folder name back to Omakub's own gum choose label (e.g.
-# "rose-pine" -> "Rose Pine").
+# Title-cases a hyphenated theme folder name (e.g. "rose-pine" -> "Rose Pine").
 omawsl_theme_display_name() {
-  echo "$1" | sed -E 's/(^|-)([a-z])/\1\U\2/g; s/-/ /g'
+  local IFS='-' word result=""
+  local -a words=()
+  read -ra words <<< "$1"
+  for word in "${words[@]}"; do
+    result+="${result:+ }${word^}"
+  done
+  printf '%s\n' "$result"
 }
 
 # omawsl_theme_folder_name <name>
-# Reverses omawsl_theme_display_name - lower-cases and hyphenates,
-# exactly what Omakub's own theme.sh does to its gum choose result.
-# Idempotent on input that's already in folder form.
+# Lowercases and hyphenates a theme name (idempotent on folder form).
 omawsl_theme_folder_name() {
-  echo "$1" | tr '[:upper:]' '[:lower:]' | tr ' ' '-'
+  local lower="${1,,}"
+  printf '%s\n' "${lower// /-}"
 }
 
 # omawsl_theme_opencode_preset <folder_name>
-# Maps omawsl's theme folder names to opencode's own built-in preset
-# names (opencode.ai/docs/themes/, ~/.config/opencode/tui.json's
-# "theme" key) where a direct match exists. Fails (empty stdout,
-# nonzero exit) for the 6 themes with no built-in opencode preset
-# (matte-black, osaka-jade, ristretto, rose-pine, and dracula/solarized -
-# opencode.ai/docs/themes lists one-dark but neither of those) - design spec §11
-# marks opencode theming "best-effort... skipped rather than forcing a
-# workaround" for exactly this kind of gap; opencode's separate
-# custom-theme JSON format for arbitrary colors is a different,
-# unverified schema and out of scope here.
 omawsl_theme_opencode_preset() {
-  case "$1" in
-    tokyo-night) echo "tokyonight" ;;
-    everforest) echo "everforest" ;;
-    catppuccin) echo "catppuccin" ;;
-    gruvbox) echo "gruvbox" ;;
-    kanagawa) echo "kanagawa" ;;
-    nord) echo "nord" ;;
-    one-dark) echo "one-dark" ;;
-    *) return 1 ;;
-  esac
+  local name="${1:-}"
+  [[ -n "$name" ]] || return 1
+  local preset="${_OMAWSL_OPENCODE_PRESET[$name]:-}"
+  [[ -n "$preset" ]] || return 1
+  printf '%s\n' "$preset"
 }
 
 # omawsl_theme_apply_opencode <folder_name>
-# Sets opencode's own "theme" key when opencode is reachable and this
-# theme has a built-in opencode preset (see
-# omawsl_theme_opencode_preset above) - no-ops otherwise, same
-# detect-and-defer shape as every other optional component this
-# function touches.
 omawsl_theme_apply_opencode() {
   local name="$1"
   command -v opencode &>/dev/null || return 0
@@ -97,7 +98,8 @@ omawsl_theme_apply_opencode() {
   local config_file="$HOME/.config/opencode/tui.json"
   mkdir -p "$(dirname "$config_file")"
   if [[ ! -f "$config_file" ]]; then
-    echo '{"$schema": "https://opencode.ai/tui.json"}' > "$config_file"
+    # shellcheck disable=SC2016
+    printf '{"$schema": "https://opencode.ai/tui.json"}\n' > "$config_file"
   fi
 
   local tmp
@@ -106,37 +108,39 @@ omawsl_theme_apply_opencode() {
   mv "$tmp" "$config_file"
 }
 
+# _omawsl_sed_replace_in_file <file> <sed_expr>
+# Portable atomic in-place sed replacement (works on both GNU and BSD sed).
+_omawsl_sed_replace_in_file() {
+  local file="$1" expr="$2"
+  local tmp
+  tmp="$(mktemp)"
+  sed "$expr" "$file" > "$tmp"
+  mv "$tmp" "$file"
+}
+
 # omawsl_theme_apply <folder_name>
-# Applies one theme across every installed component, matching Omakub's
-# own bin/omakub-sub/theme.sh (design spec §11): zellij (per-theme file
-# + sed-patch the active reference), btop (same shape), Neovim (only if
-# ~/.config/nvim exists - Phase 4's app-neovim.sh only creates it when
-# Neovim was selected), VS Code/Cursor (the theme's vscode-palette.json,
-# through their settings - themes/set-vscode-theme.sh), opencode (only
-# for the 6 themes with a built-in preset - see
-# omawsl_theme_apply_opencode above), Herdr (its [theme] name, via
-# omawsl_herdr_apply_theme in install/terminal/app-herdr.sh - no-op
-# without a Herdr config), and Windows Terminal (Task 6).
+# Applies one theme across zellij, btop, Neovim, starship, VS Code/Cursor,
+# opencode, Herdr, and Windows Terminal.
 omawsl_theme_apply() {
   local name="$1"
   local theme_dir="$OMAWSL_ROOT_DIR/themes/$name"
 
   if ! omawsl_theme_is_valid "$name"; then
-    echo "omawsl: unknown theme '$name'" >&2
-    echo "Valid themes: $(omawsl_theme_names | tr '\n' ' ')" >&2
+    printf "omawsl: unknown theme '%s'\n" "$name" >&2
+    printf 'Valid themes: %s\n' "${_OMAWSL_THEMES[*]}" >&2
     return 1
   fi
 
   mkdir -p "$HOME/.config/zellij/themes"
   cp "$theme_dir/zellij.kdl" "$HOME/.config/zellij/themes/$name.kdl"
   if [[ -f "$HOME/.config/zellij/config.kdl" ]]; then
-    sed -i "s/theme \".*\"/theme \"$name\"/g" "$HOME/.config/zellij/config.kdl"
+    _omawsl_sed_replace_in_file "$HOME/.config/zellij/config.kdl" "s/theme \".*\"/theme \"$name\"/g"
   fi
 
   if [[ -f "$HOME/.config/btop/btop.conf" ]]; then
     mkdir -p "$HOME/.config/btop/themes"
     cp "$theme_dir/btop.theme" "$HOME/.config/btop/themes/$name.theme"
-    sed -i "s/color_theme = \".*\"/color_theme = \"$name\"/g" "$HOME/.config/btop/btop.conf"
+    _omawsl_sed_replace_in_file "$HOME/.config/btop/btop.conf" "s/color_theme = \".*\"/color_theme = \"$name\"/g"
   fi
 
   if [[ -d "$HOME/.config/nvim" ]]; then
@@ -148,26 +152,25 @@ omawsl_theme_apply() {
   cp "$theme_dir/starship-plain.toml" "$HOME/.config/starship-plain.toml"
 
   omawsl_theme_apply_vscode "$theme_dir"
-
   omawsl_theme_apply_opencode "$name"
-
   omawsl_herdr_apply_theme "$name"
-
   omawsl_theme_apply_windows_terminal "$theme_dir/windows-terminal-scheme.json"
 }
 
 # omawsl_theme_command [name]
-# Entry point for `bin/omawsl theme [name]`. With no name, prompts via
-# gum choose using Omakub's own Title Case labels (design spec §11);
-# with a name, accepts either form ("rose-pine" or "Rose Pine") for
-# convenience on the command line.
 omawsl_theme_command() {
-  local input="${1:-}"
-  local name
+  local input="${1:-}" name
 
   if [[ -z "$input" ]]; then
+    local -a labels=()
+    local n
+    while IFS= read -r n; do
+      [[ -z "$n" ]] && continue
+      labels+=("$(omawsl_theme_display_name "$n")")
+    done < <(omawsl_theme_names)
+
     local choice
-    choice="$(omawsl_theme_names | while read -r n; do omawsl_theme_display_name "$n"; done | gum choose --header "Choose your theme")" || choice=""
+    choice="$(printf '%s\n' "${labels[@]}" | gum choose --header "Choose your theme")" || choice=""
     [[ -n "$choice" ]] || return 0
     name="$(omawsl_theme_folder_name "$choice")"
   else

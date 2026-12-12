@@ -131,20 +131,19 @@ export -f gum
 stub_hide_command() {
   local hide_names=("$@")
   local shadow_dir; shadow_dir="$(mktemp -d "$BATS_TEST_TMPDIR/stub_hide_command.XXXXXX")"
-  local sysdir hide
+  local sysdir hide old_nullglob
+  local -a entries
+  old_nullglob="$(shopt -p nullglob || true)"
+  shopt -s nullglob
   for sysdir in /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin /usr/games /usr/local/games /usr/lib/wsl/lib; do
     [[ -d "$sysdir" ]] || continue
-    # One `ln` invocation per directory (target-directory mode) instead of
-    # one per file: forking `ln` per file - thousands of forks on a real
-    # dev machine (/usr/bin alone can hold 1000+ entries) - made this
-    # helper, which runs in `setup()` for every single test across the
-    # whole suite, the dominant cost of a full bats run (multiple minutes
-    # for what should be a sub-second stub setup). A later sysdir's file
-    # of the same name fails silently (2>/dev/null) since the earlier
-    # symlink already exists, preserving the original first-sysdir-wins
-    # precedence.
-    ln -s -t "$shadow_dir" "$sysdir"/* 2>/dev/null || true
+    entries=("$sysdir"/*)
+    ((${#entries[@]} > 0)) || continue
+    # One `ln` invocation per directory (POSIX multi-target form, works on both
+    # GNU and BSD ln) instead of forking `ln` per binary.
+    ln -s "${entries[@]}" "$shadow_dir/" 2>/dev/null || true
   done
+  eval "$old_nullglob"
   for hide in "${hide_names[@]}"; do
     rm -f "$shadow_dir/$hide"
   done

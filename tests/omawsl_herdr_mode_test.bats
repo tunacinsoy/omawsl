@@ -190,3 +190,9 @@ EOF
   [ "$status" -eq 2 ]
   [[ "$output" == *"usage: omawsl-herdr-mode"* ]]
 }
+
+@test "popup skips redundant herdr pane list calls on mode switch and exit" {
+  run bash -c "printf 't\e' | '$MODE' pane"
+  [ "$status" -eq 0 ]
+  [ "$(stub_calls | grep -c '^herdr pane list$')" -eq 1 ]
+}

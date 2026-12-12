@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OMAWSL_ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+[[ -n "${_OMAWSL_KEYS_SOURCED:-}" ]] && return 0
+_OMAWSL_KEYS_SOURCED=1
+
+_OMAWSL_KEYS_SUB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OMAWSL_ROOT_DIR="$(cd "$_OMAWSL_KEYS_SUB_DIR/../.." && pwd)"
 
 # omawsl_keys_show
 # Prints stdin, colored as markdown when batcat (apps-terminal.sh) is
@@ -26,8 +29,11 @@ omawsl_keys_command() {
   local doc="$OMAWSL_ROOT_DIR/docs/keys.md"
   local want="${1:-}"
   if [[ -z "$want" ]]; then
-    local -a sections
-    mapfile -t sections < <(sed -n 's/^## //p' "$doc")
+    local -a sections=()
+    local line
+    while IFS= read -r line; do
+      [[ "$line" == "## "* ]] && sections+=("${line#\#\# }")
+    done < "$doc"
     want="$(gum choose --header "Which keys?" "${sections[@]}")" || want=""
     [[ -n "$want" ]] || return 0
   fi
