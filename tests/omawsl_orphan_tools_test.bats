@@ -533,3 +533,25 @@ setup() {
   [ "$status" -eq 0 ]
   [ "$(stub_calls)" = $'herdr-updated\nherdr-handoff' ]
 }
+
+@test "omawsl_orphan_tools_check_versions resolves gh auth token once across parallel GitHub checks" {
+  unset GH_TOKEN GITHUB_TOKEN 2>/dev/null || true
+  gh() {
+    echo "gh $*" >> "$STUB_LOG"
+    [[ "$*" == "auth token" ]] && echo "cached-token"
+  }
+  curl() { echo '{"tag_name":"v1.2.3"}'; }
+  zellij() { echo "zellij 1.0.0"; }
+  lazydocker() { echo "Version: 1.0.0"; }
+  starship() { echo "starship 1.0.0"; }
+  export -f gh curl zellij lazydocker starship
+
+  local tmp_dir="$BATS_TEST_TMPDIR/results-token-once"
+  mkdir -p "$tmp_dir"
+  omawsl_orphan_tools_check_versions "$tmp_dir" 5 zellij lazydocker starship
+
+  [ "$(stub_calls | grep -c '^gh auth token$')" -eq 1 ]
+  [ "$(cat "$tmp_dir/zellij.result")" = "$(printf '1.0.0\t1.2.3')" ]
+  [ "$(cat "$tmp_dir/lazydocker.result")" = "$(printf '1.0.0\t1.2.3')" ]
+  [ "$(cat "$tmp_dir/starship.result")" = "$(printf '1.0.0\t1.2.3')" ]
+}
