@@ -143,3 +143,16 @@ body() {
   PR_TITLE='fix: x' PR_BODY="$(body '- one')" run bash "$REPO_ROOT/.github/scripts/release.sh"
   [ "$status" -eq 0 ]
 }
+
+@test "notes: an unclosed <!-- hides nothing: everything after it is dropped" {
+  run omawsl_release_notes "$(body '<!-- What users get.' '- one')"
+  [ -z "$output" ]
+  run omawsl_release_check 'fix: x' "$(body '<!-- What users get.' '- one')"
+  [ "$status" -eq 1 ]
+}
+
+@test "release.yml queues merged releases per job, so a closed-unmerged PR can't cancel one" {
+  local wf="$REPO_ROOT/.github/workflows/release.yml"
+  ! grep -qE '^concurrency:' "$wf"
+  grep -qE '^    concurrency:' "$wf"
+}

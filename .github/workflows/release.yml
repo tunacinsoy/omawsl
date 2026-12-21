@@ -12,13 +12,14 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
   release:
     if: github.event.pull_request.merged == true
+    # On the job, not the workflow: a PR closed unmerged skips the job and
+    # so never takes the queue's one pending slot from a merged one.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

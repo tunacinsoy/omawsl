@@ -28,7 +28,7 @@ Merging a PR makes a GitHub release when its title says it changes what users ge
 
 An optional scope (`feat(herdr): ...`) and a leading series number (`[3/5] fix: ...`) are fine.
 
-A PR that makes a release fills in the template's `## Release notes` section: what users get, in 1-4 short bullets. On merge, `.github/workflows/release.yml` tags the merge commit with the next `vX.Y.Z` and publishes it as `omawsl X.Y.Z`, with that section, word for word, as the notes.
+A PR that makes a release fills in the template's `## Release notes` section: what users get, in 1-4 short bullets. On merge, `.github/workflows/release.yml` tags the merge commit with the next `vX.Y.Z` and publishes it as `omawsl X.Y.Z`, with that section, word for word, as the notes. Releases run one at a time; if a release run ever fails or is cancelled, re-run it from the Actions tab and it releases that merge as the next version.
 
 The `version` file isn't the release number: it's the timestamp of the newest migration, which `omawsl migrate` reads.
 

@@ -60,11 +60,12 @@ omawsl_release_next() {
 # Prints the text under the PR body's "## Release notes" heading (any
 # case), up to the next "## " heading; "### " sub-headings stay in. Strips
 # CR first (GitHub's web editor saves CRLF) and HTML comments (the
-# template's writing hint lives in one), then the blank lines around the
-# text. Prints nothing if there's no such section or it's empty.
+# template's writing hint lives in one; an unclosed one drops everything
+# after it, which GitHub would hide anyway), then the blank lines around
+# the text. Prints nothing if there's no such section or it's empty.
 omawsl_release_notes() {
   printf '%s\n' "$1" |
-    perl -0pe 's/\r//g; s/<!--.*?-->//gs' |
+    perl -0pe 's/\r//g; s/<!--.*?-->//gs; s/<!--.*//s' |
     awk '
       /^## / {
         h = tolower($0); sub(/[ \t]+$/, "", h)
