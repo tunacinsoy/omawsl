@@ -647,6 +647,18 @@ _multiplexer_home() {
   [[ "$output" != *"STILL_RUNNING"* ]]
 }
 
+@test "herdr fast path skips outer-shell mise activation when herdr runs cleanly" {
+  _multiplexer_home herdr
+  cat > "$HOME/.local/bin/mise" <<'EOF'
+#!/usr/bin/env bash
+echo 'echo MISE_OUTER_SHOULD_NOT_RUN'
+EOF
+  chmod +x "$HOME/.local/bin/mise"
+  run bash -i -c 'true'
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"MISE_OUTER_SHOULD_NOT_RUN"* ]]
+}
+
 @test "does not exec any multiplexer inside a herdr pane" {
   # Herdr sets HERDR_ENV=1 in every pane process - without this guard a
   # new herdr pane would exec zellij (or herdr) nested inside itself.

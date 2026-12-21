@@ -16,16 +16,22 @@ omawsl_keys_show() {
   fi
 }
 
+_omawsl_keys_sections() {
+  local doc="$1" line
+  local -n _dest="$2"
+  _dest=()
+  while IFS= read -r line; do
+    [[ "$line" == "## "* ]] && _dest+=("${line#\#\# }")
+  done < "$doc"
+}
+
 omawsl_keys_command() {
   local doc="$OMAWSL_ROOT_DIR/docs/keys.md"
   local want="${1:-}"
+  local -a sections=()
 
   if [[ -z "$want" ]]; then
-    local -a sections=()
-    local line
-    while IFS= read -r line; do
-      [[ "$line" == "## "* ]] && sections+=("${line#\#\# }")
-    done < "$doc"
+    _omawsl_keys_sections "$doc" sections
     want="$(gum choose --header "Which keys?" "${sections[@]}")" || want=""
     [[ -n "$want" ]] || return 0
   fi
@@ -39,10 +45,8 @@ omawsl_keys_command() {
 
   if [[ -z "$out" ]]; then
     echo "omawsl: unknown section '$want' - try one of:" >&2
-    local line
-    while IFS= read -r line; do
-      [[ "$line" == "## "* ]] && printf '  %s\n' "${line#\#\# }" >&2
-    done < "$doc"
+    ((${#sections[@]})) || _omawsl_keys_sections "$doc" sections
+    printf '  %s\n' "${sections[@]}" >&2
     return 1
   fi
 

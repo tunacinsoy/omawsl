@@ -25,7 +25,13 @@ declare -gA _OMAWSL_EDITOR_INSTALLERS=(
 # omawsl_install_prompt_multi <header> <preselected_csv> <options...>
 omawsl_install_prompt_multi() {
   local header="$1" preselected="$2"; shift 2
-  gum choose --no-limit --selected "$preselected" --header "$header" "$@" | paste -sd, -
+  local out line
+  local -a lines=()
+  out="$(gum choose --no-limit --selected "$preselected" --header "$header" "$@")" || out=""
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" ]] && lines+=("$line")
+  done <<< "$out"
+  omawsl_join_csv "${lines[@]}"
 }
 
 omawsl_install_apply_language() {
@@ -89,10 +95,7 @@ omawsl_install_category() {
   local existing; existing="$(omawsl_load_choice "$choice_key")"
 
   local -a labels=()
-  local slug
-  while IFS= read -r slug; do
-    labels+=("${OMAWSL_ITEM_LABEL[$slug]}")
-  done < <(omawsl_item_slugs "$category")
+  omawsl_category_labels "$category" labels
 
   local picked
   picked="$(omawsl_install_prompt_multi "$header" "$existing" "${labels[@]}")" || picked=""

@@ -12,25 +12,27 @@ source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/items.sh"
 # shellcheck source=../../install/terminal/docker.sh
 source "$OMAWSL_ROOT_DIR/install/terminal/docker.sh"
 
-declare -gA _OMAWSL_DOCTOR_CLOUD_BIN=(
-  [azure]=az [aws]=aws [gcp]=gcloud
-)
-declare -gA _OMAWSL_DOCTOR_EDITOR_BIN=(
-  [opencode]=opencode [claude]=claude [codex]=codex [antigravity]=agy [gh-copilot]=copilot
-)
-declare -gA _OMAWSL_DOCTOR_STORAGE_CONTAINER=(
-  [mysql]=omawsl-mysql [redis]=omawsl-redis [postgresql]=omawsl-postgresql
-)
-
+_omawsl_doctor_choices_loaded=0
 _omawsl_doctor_mise_current_cache=""
 _omawsl_doctor_mise_current_cached=0
 _omawsl_doctor_storage_containers_cache=""
 _omawsl_doctor_storage_containers_cached=0
 
+# Reads from the batch-loaded OMAWSL_CHOICES cache during an `omawsl_doctor`
+# run, falling back to a direct read when individual check helpers are called
+# standalone (e.g. in unit tests).
+_omawsl_doctor_choice() {
+  if [[ "$_omawsl_doctor_choices_loaded" -eq 1 ]]; then
+    printf '%s\n' "${OMAWSL_CHOICES[$1]:-}"
+  else
+    omawsl_load_choice "$1"
+  fi
+}
+
 omawsl_doctor_language_installed() {
   local slug="$1"
   case "$slug" in
-    terraform) command -v terraform &>/dev/null ;;
+    terraform) command -v "${OMAWSL_ITEM_BIN[terraform]}" &>/dev/null ;;
     ruby|node|go|php|python|elixir|rust|java)
       if [[ "$_omawsl_doctor_mise_current_cached" -eq 0 ]]; then
         _omawsl_doctor_mise_current_cached=1
@@ -38,24 +40,26 @@ omawsl_doctor_language_installed() {
           _omawsl_doctor_mise_current_cache="$(mise ls --current 2>/dev/null | awk '{print $1}')" || true
         fi
       fi
-      [[ -n "$_omawsl_doctor_mise_current_cache" && $'\n'"$_omawsl_doctor_mise_current_cache"$'\n' == *$'\n'"$slug"$'\n'* ]]
+      omawsl_lines_has "$_omawsl_doctor_mise_current_cache" "$slug"
       ;;
     *) return 1 ;;
   esac
 }
 
 omawsl_doctor_cloud_installed() {
-  local bin="${_OMAWSL_DOCTOR_CLOUD_BIN[$1]:-}"
+  [[ "${OMAWSL_ITEM_CATEGORY[$1]:-}" == cloud ]] || return 1
+  local bin="${OMAWSL_ITEM_BIN[$1]:-}"
   [[ -n "$bin" ]] && command -v "$bin" &>/dev/null
 }
 
 omawsl_doctor_editor_installed() {
+  [[ "${OMAWSL_ITEM_CATEGORY[$1]:-}" == editor ]] || return 1
   case "$1" in
     vscode) omawsl_code_reachable ;;
     cursor) omawsl_cursor_reachable ;;
     neovim) [[ -d "$HOME/.config/nvim" ]] ;;
     *)
-      local bin="${_OMAWSL_DOCTOR_EDITOR_BIN[$1]:-}"
+      local bin="${OMAWSL_ITEM_BIN[$1]:-}"
       [[ -n "$bin" ]] && command -v "$bin" &>/dev/null
       ;;
   esac
@@ -64,7 +68,7 @@ omawsl_doctor_editor_installed() {
 # Uses `sudo -n` so a report-only diagnostic never triggers an interactive
 # password prompt, and caches `docker ps -a` once per doctor run.
 omawsl_doctor_storage_installed() {
-  local container="${_OMAWSL_DOCTOR_STORAGE_CONTAINER[$1]:-}"
+  local container="${OMAWSL_STORAGE_CONTAINER[$1]:-}"
   [[ -n "$container" ]] || return 1
   if [[ "$_omawsl_doctor_storage_containers_cached" -eq 0 ]]; then
     _omawsl_doctor_storage_containers_cached=1
@@ -72,12 +76,12 @@ omawsl_doctor_storage_installed() {
       _omawsl_doctor_storage_containers_cache="$(sudo -n docker ps -a --format '{{.Names}}' 2>/dev/null)" || true
     fi
   fi
-  [[ -n "$_omawsl_doctor_storage_containers_cache" && $'\n'"$_omawsl_doctor_storage_containers_cache"$'\n' == *$'\n'"$container"$'\n'* ]]
+  omawsl_lines_has "$_omawsl_doctor_storage_containers_cache" "$container"
 }
 
 omawsl_doctor_docker_proxy_pending() {
   local dir="${1:-${OMAWSL_DOCKER_SERVICE_D_DIR:-/etc/systemd/system/docker.service.d}}"
-  [[ "$(omawsl_load_choice OMAWSL_DOCKER_MODE)" == "Docker Desktop for Windows" ]] && return 1
+  [[ "$(_omawsl_doctor_choice OMAWSL_DOCKER_MODE)" == "Docker Desktop for Windows" ]] && return 1
   local http_proxy_val https_proxy_val
   http_proxy_val="$(omawsl_detect_proxy_env HTTP_PROXY)"
   https_proxy_val="$(omawsl_detect_proxy_env HTTPS_PROXY)"
@@ -89,7 +93,7 @@ omawsl_doctor_docker_proxy_pending() {
 
 omawsl_doctor_docker_proxy_stale() {
   local dir="${1:-${OMAWSL_DOCKER_SERVICE_D_DIR:-/etc/systemd/system/docker.service.d}}"
-  [[ "$(omawsl_load_choice OMAWSL_DOCKER_MODE)" == "Docker Desktop for Windows" ]] && return 1
+  [[ "$(_omawsl_doctor_choice OMAWSL_DOCKER_MODE)" == "Docker Desktop for Windows" ]] && return 1
   [[ -f "$dir/omawsl-proxy.conf" ]] || return 1
   local http_proxy_val https_proxy_val
   http_proxy_val="$(omawsl_detect_proxy_env HTTP_PROXY)"
@@ -156,10 +160,11 @@ omawsl_doctor_vscode_build_mismatch() {
 # selected-but-missing; stays quiet about items neither selected nor installed.
 omawsl_doctor_report_category() {
   local category="$1" check_fn="$2" choices_key="$3"
-  local selected; selected="$(omawsl_load_choice "$choices_key")"
+  local selected; selected="$(_omawsl_doctor_choice "$choices_key")"
+  local -n _slugs="OMAWSL_SLUGS_${category^^}"
   local slug label printed=0
 
-  while IFS= read -r slug; do
+  for slug in "${_slugs[@]}"; do
     label="${OMAWSL_ITEM_LABEL[$slug]}"
     if "$check_fn" "$slug"; then
       echo "  [OK]      $label"
@@ -168,13 +173,13 @@ omawsl_doctor_report_category() {
       echo "  [PENDING] $label - run: omawsl install $category $slug"
       printed=1
     fi
-  done < <(omawsl_item_slugs "$category")
+  done
 
   [[ "$printed" -eq 1 ]] || echo "  (none selected)"
 }
 
 omawsl_doctor_report_multiplexer() {
-  if [[ "$(omawsl_load_choice OMAWSL_MULTIPLEXER)" == herdr ]]; then
+  if [[ "$(_omawsl_doctor_choice OMAWSL_MULTIPLEXER)" == herdr ]]; then
     local autostart_line=""
     autostart_line="$(omawsl_bashrc_zellij_autostart_line)" || autostart_line=""
     if ! command -v herdr &>/dev/null; then
@@ -193,6 +198,8 @@ omawsl_doctor_report_multiplexer() {
 }
 
 omawsl_doctor() {
+  omawsl_load_choices
+  _omawsl_doctor_choices_loaded=1
   _omawsl_doctor_mise_current_cached=0
   _omawsl_doctor_mise_current_cache=""
   _omawsl_doctor_storage_containers_cached=0
@@ -236,7 +243,7 @@ omawsl_doctor() {
   omawsl_doctor_report_multiplexer
 
   local docker_mode
-  docker_mode="$(omawsl_load_choice OMAWSL_DOCKER_MODE)"
+  docker_mode="$(_omawsl_doctor_choice OMAWSL_DOCKER_MODE)"
   if [[ "$docker_mode" == "Docker Desktop for Windows" ]] && ! omawsl_docker_reachable; then
     echo
     echo "Docker:"
@@ -256,6 +263,8 @@ omawsl_doctor() {
     echo "Starship:"
     echo "  [PENDING] Starship not installed - prompt is using the legacy fallback. Re-run: omawsl update"
   fi
+
+  _omawsl_doctor_choices_loaded=0
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

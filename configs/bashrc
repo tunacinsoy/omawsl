@@ -6,7 +6,7 @@ case $- in
 esac
 
 # ---------------------------------------------------------------------------
-# Environment (always exported, including before multiplexer exec)
+# Environment (always exported, including before multiplexer launch)
 # ---------------------------------------------------------------------------
 
 for _omawsl_dir in "$HOME/.local/bin" "$HOME/.opencode/bin"; do
@@ -73,7 +73,7 @@ if command -v starship &>/dev/null; then
 fi
 
 # ---------------------------------------------------------------------------
-# Outer-shell multiplexer resolution & zellij fast path
+# Outer-shell multiplexer fast paths (skip interactive init when launching)
 # ---------------------------------------------------------------------------
 
 _omawsl_multiplexer=""
@@ -85,6 +85,19 @@ if [[ -z "${ZELLIJ:-}" && -z "${HERDR_ENV:-}" ]]; then
   fi
 fi
 unset _omawsl_multiplexer_choice
+
+# Launch Herdr before running outer-shell aliases/completions/mise/zoxide init
+# (which would be discarded on exit). Not exec'd so a quick startup crash (<3s)
+# falls through cleanly into a usable plain interactive shell.
+if [[ "$_omawsl_multiplexer" == herdr ]]; then
+  _omawsl_herdr_started=$SECONDS
+  if herdr || ((SECONDS - _omawsl_herdr_started >= 3)); then
+    exit 0
+  fi
+  unset _omawsl_herdr_started
+  _omawsl_multiplexer=""
+  echo "omawsl: Herdr failed to start - this is a plain shell. Switch back with: omawsl multiplexer zellij" >&2
+fi
 
 # Verify the zellij socket dir (and any subdir inside it) is owned by this user
 # before exec'ing; a root-owned dir from `sudo -E zellij` would kill the terminal.
@@ -106,9 +119,6 @@ if [[ "$_omawsl_multiplexer" == zellij ]]; then
   unset _omawsl_zellij_unusable
 fi
 
-# Fast path: `exec zellij` immediately replaces this outer shell, discarding all
-# aliases, completions, and prompt hooks. Launch it now so inner panes do the
-# interactive init once instead of doing it twice on every new terminal.
 if [[ "$_omawsl_multiplexer" == zellij ]]; then
   # Re-pin pane_frame_style if zellij regenerated config.kdl on a schema bump.
   _omawsl_zellij_config="$HOME/.config/zellij/config.kdl"
@@ -130,8 +140,10 @@ if [[ "$_omawsl_multiplexer" == zellij ]]; then
   return 0
 fi
 
+unset _omawsl_multiplexer
+
 # ---------------------------------------------------------------------------
-# Interactive shell configuration (inner panes, plain shells, Herdr outer)
+# Interactive shell configuration (inner panes and plain fallback shells)
 # ---------------------------------------------------------------------------
 
 HISTCONTROL=ignoreboth
@@ -210,9 +222,7 @@ command -v rails &>/dev/null && alias r='rails'
 # ---------------------------------------------------------------------------
 
 if command -v starship &>/dev/null; then
-  if [[ -z "$_omawsl_multiplexer" ]]; then
-    eval "$(starship init bash)"
-  fi
+  eval "$(starship init bash)"
 else
   if [[ "$_omawsl_cascadia_mono" -eq 1 ]]; then
     PS1='\u@\h:\w\$ '
@@ -222,18 +232,4 @@ else
   PS1="\[\e]0;\w\a\]$PS1"
 fi
 
-# ---------------------------------------------------------------------------
-# Herdr launch (not exec'd so a quick startup crash falls back to a plain shell)
-# ---------------------------------------------------------------------------
-
-if [[ "$_omawsl_multiplexer" == herdr ]]; then
-  unset _omawsl_multiplexer
-  _omawsl_herdr_started=$SECONDS
-  if herdr || ((SECONDS - _omawsl_herdr_started >= 3)); then
-    exit 0
-  fi
-  unset _omawsl_herdr_started
-  echo "omawsl: Herdr failed to start - this is a plain shell. Switch back with: omawsl multiplexer zellij" >&2
-fi
-
-unset _omawsl_multiplexer _omawsl_cascadia_mono
+unset _omawsl_cascadia_mono

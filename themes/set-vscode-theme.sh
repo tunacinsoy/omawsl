@@ -18,6 +18,23 @@ omawsl_native_vscode_settings_path() {
   printf '%s/AppData/Roaming/Code/User/settings.json\n' "$1"
 }
 
+# Pure-bash first matching line lookup: populates caller's _line_no and _old_line
+# without `grep | head | cut` + `sed` forks (and without SIGPIPE under pipefail).
+_omawsl_find_line_containing() {
+  local file="$1" needle="$2" line n=0
+  _found_line_no=0
+  _found_line=""
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    n=$((n + 1))
+    if [[ "$line" == *"$needle"* ]]; then
+      _found_line_no="$n"
+      _found_line="$line"
+      return 0
+    fi
+  done < "$file"
+  return 1
+}
+
 # _omawsl_jsonc_update_value <file> <key> <filter> <value_json>
 # Line-preserving JSONC editor for a single top-level key; rolls back if
 # re-validation fails. Leaves multi-line hand-written values untouched.
@@ -34,21 +51,20 @@ _omawsl_jsonc_update_value() {
     return 0
   fi
 
-  local tmp_edited key_re line_no old_line new_line new_value
+  local tmp_edited key_re _found_line_no _found_line new_line new_value
   tmp_edited="$(mktemp)"
   key_re="${key//./\\.}"
 
   if jq -e --arg key "$key" 'has($key)' "$stripped" >/dev/null; then
-    line_no="$(grep -n "\"$key_re\"" "$settings_file" | head -n1 | cut -d: -f1)"
-    old_line="$(sed -n "${line_no}p" "$settings_file")"
+    _omawsl_find_line_containing "$settings_file" "\"$key\""
     local prefix old_value rest
     local key_part="^(.*\"$key_re\"[[:space:]]*:[[:space:]]*)"
     local string_value='("([^"\\]|\\.)*")(.*)$'
     local object_value='([[{].*[]}])([[:space:]]*,?[[:space:]]*)$'
 
-    if [[ "$old_line" =~ $key_part$string_value ]]; then
+    if [[ "$_found_line" =~ $key_part$string_value ]]; then
       prefix="${BASH_REMATCH[1]}" old_value="${BASH_REMATCH[2]}" rest="${BASH_REMATCH[4]}"
-    elif [[ "$old_line" =~ $key_part$object_value ]] && jq empty <<< "${BASH_REMATCH[2]}" 2>/dev/null; then
+    elif [[ "$_found_line" =~ $key_part$object_value ]] && jq empty <<< "${BASH_REMATCH[2]}" 2>/dev/null; then
       prefix="${BASH_REMATCH[1]}" old_value="${BASH_REMATCH[2]}" rest="${BASH_REMATCH[3]}"
     else
       echo "omawsl: $key in $settings_file spans several lines - leaving your own setting alone, skipping the $key sync." >&2
@@ -58,22 +74,20 @@ _omawsl_jsonc_update_value() {
 
     new_value="$(jq -c --argjson v "$value" "$filter" <<< "$old_value")"
     new_line="$prefix$new_value$rest"
-    awk -v n="$line_no" -v content="$new_line" 'NR==n { print content; next } { print }' "$settings_file" > "$tmp_edited"
+    awk -v n="$_found_line_no" -v content="$new_line" 'NR==n { print content; next } { print }' "$settings_file" > "$tmp_edited"
   else
     local before after
     new_value="$(jq -cn --argjson v "$value" "null | $filter")"
-    line_no="$(grep -n '{' "$settings_file" | head -n1 | cut -d: -f1)"
-    old_line="$(sed -n "${line_no}p" "$settings_file")"
-    before="${old_line%%\{*}"
-    after="${old_line#*\{}"
+    _omawsl_find_line_containing "$settings_file" "{"
+    before="${_found_line%%\{*}"
+    after="${_found_line#*\{}"
     printf -v new_line '%s{\n  "%s": %s,\n%s' "$before" "$key" "$new_value" "$after"
-    awk -v n="$line_no" -v content="$new_line" 'NR==n { print content; next } { print }' "$settings_file" > "$tmp_edited"
+    awk -v n="$_found_line_no" -v content="$new_line" 'NR==n { print content; next } { print }' "$settings_file" > "$tmp_edited"
   fi
 
-  local recheck
-  recheck="$(mktemp)"
-  omawsl_strip_jsonc_comments "$tmp_edited" > "$recheck"
-  if jq empty "$recheck" 2>/dev/null; then
+  # Re-use $stripped buffer for structural validation before writing back.
+  omawsl_strip_jsonc_comments "$tmp_edited" > "$stripped"
+  if jq empty "$stripped" 2>/dev/null; then
     cp "$tmp_edited" "$settings_file" || {
       echo "omawsl: couldn't write to $settings_file - skipping the $key sync." >&2
       echo "See docs/windows-setup.md#vscode-theme for the manual steps." >&2
@@ -82,7 +96,7 @@ _omawsl_jsonc_update_value() {
     echo "omawsl: the $key sync edit to $settings_file produced invalid JSON - leaving it untouched (backup at $settings_file.bak)." >&2
     echo "See docs/windows-setup.md#vscode-theme for the manual steps." >&2
   fi
-  rm -f "$stripped" "$tmp_edited" "$recheck"
+  rm -f "$stripped" "$tmp_edited"
 }
 
 # omawsl_json_update_value <settings_file> <key> <jq_filter> [<json>]

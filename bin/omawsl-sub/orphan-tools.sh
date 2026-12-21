@@ -34,6 +34,8 @@ declare -ga OMAWSL_ORPHAN_SLUGS=(
   zellij lazydocker starship opencode claude codex antigravity gh-copilot aws herdr
 )
 
+# Display labels and binaries for orphan tools not in items.sh (item tools
+# reuse OMAWSL_ITEM_LABEL and OMAWSL_ITEM_BIN directly).
 declare -gA _OMAWSL_ORPHAN_EXTRA_LABELS=(
   [zellij]="Zellij"
   [lazydocker]="LazyDocker"
@@ -41,16 +43,10 @@ declare -gA _OMAWSL_ORPHAN_EXTRA_LABELS=(
   [herdr]="Herdr"
 )
 
-declare -gA _OMAWSL_ORPHAN_BIN=(
+declare -gA _OMAWSL_ORPHAN_EXTRA_BIN=(
   [zellij]=zellij
   [lazydocker]=lazydocker
   [starship]=starship
-  [opencode]=opencode
-  [claude]=claude
-  [codex]=codex
-  [antigravity]=agy
-  [gh-copilot]=copilot
-  [aws]=aws
   [herdr]=herdr
 )
 
@@ -67,6 +63,30 @@ declare -gA _OMAWSL_ORPHAN_VERSION_SOURCE=(
   [herdr]="github:herdrdev/herdr"
 )
 
+declare -gA _OMAWSL_ORPHAN_UPDATER=(
+  [zellij]=omawsl_zellij_install_steps
+  [lazydocker]=omawsl_lazydocker_install_steps
+  [starship]=omawsl_starship_install_steps
+  [opencode]=omawsl_opencode_install_steps
+  [claude]=omawsl_claude_cli_install_steps
+  [codex]=omawsl_codex_cli_install_steps
+  [antigravity]=omawsl_antigravity_cli_install_steps
+  [gh-copilot]=omawsl_gh_copilot_install_steps
+  [aws]=omawsl_aws_cli_install_steps
+  [herdr]=omawsl_herdr_install_steps
+)
+
+_omawsl_orphan_bin() {
+  local slug="$1"
+  if [[ -n "${_OMAWSL_ORPHAN_EXTRA_BIN[$slug]+x}" ]]; then
+    printf '%s\n' "${_OMAWSL_ORPHAN_EXTRA_BIN[$slug]}"
+  elif [[ -n "${_OMAWSL_ORPHAN_VERSION_SOURCE[$slug]+x}" && -n "${OMAWSL_ITEM_BIN[$slug]+x}" ]]; then
+    printf '%s\n' "${OMAWSL_ITEM_BIN[$slug]}"
+  else
+    return 1
+  fi
+}
+
 omawsl_orphan_tool_slugs() {
   printf '%s\n' "${OMAWSL_ORPHAN_SLUGS[@]}"
 }
@@ -75,7 +95,7 @@ omawsl_orphan_tool_label() {
   local slug="$1"
   if [[ -n "${_OMAWSL_ORPHAN_EXTRA_LABELS[$slug]+x}" ]]; then
     printf '%s\n' "${_OMAWSL_ORPHAN_EXTRA_LABELS[$slug]}"
-  elif [[ -n "${_OMAWSL_ORPHAN_BIN[$slug]+x}" ]]; then
+  elif [[ -n "${_OMAWSL_ORPHAN_VERSION_SOURCE[$slug]+x}" ]]; then
     omawsl_item_label "$slug"
   else
     return 1
@@ -83,8 +103,9 @@ omawsl_orphan_tool_label() {
 }
 
 omawsl_orphan_tool_installed() {
-  local bin="${_OMAWSL_ORPHAN_BIN[$1]:-}"
-  [[ -n "$bin" ]] && command -v "$bin" &>/dev/null
+  local bin
+  bin="$(_omawsl_orphan_bin "$1")" || return 1
+  command -v "$bin" &>/dev/null
 }
 
 omawsl_orphan_extract_semver() {
@@ -96,48 +117,24 @@ omawsl_orphan_extract_semver() {
 # ---------------------------------------------------------------------------
 
 omawsl_orphan_github_token() {
-  if [[ -n "${GH_TOKEN:-}" ]]; then
-    printf '%s\n' "$GH_TOKEN"
-  elif [[ -n "${GITHUB_TOKEN:-}" ]]; then
-    printf '%s\n' "$GITHUB_TOKEN"
-  elif command -v gh &>/dev/null; then
-    gh auth token 2>/dev/null || true
-  fi
-}
-
-omawsl_orphan_github_auth_args() {
-  local token
-  if [[ -n "${_OMAWSL_GITHUB_TOKEN_PREFETCHED+x}" ]]; then
-    token="$_OMAWSL_GITHUB_TOKEN_PREFETCHED"
-  else
-    token="$(omawsl_orphan_github_token)"
-  fi
-  [[ -n "$token" ]] && printf '%s\n' "-H" "Authorization: Bearer $token"
-  return 0
+  omawsl_github_token
 }
 
 omawsl_orphan_latest_from_github() {
-  local repo="$1" tag=""
-  local -a auth_args=()
-  local arg
-  while IFS= read -r arg; do
-    [[ -n "$arg" ]] && auth_args+=("$arg")
-  done < <(omawsl_orphan_github_auth_args)
-  tag="$(curl -fsSL "${auth_args[@]}" "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null \
-    | jq -r '.tag_name // empty' 2>/dev/null)" || tag=""
-  printf '%s\n' "${tag#v}"
+  omawsl_github_latest_tag "$1"
 }
 
 omawsl_orphan_latest_from_github_tags() {
-  local repo="$1" tags=""
+  local repo="$1" token=""
   local -a auth_args=()
-  local arg
-  while IFS= read -r arg; do
-    [[ -n "$arg" ]] && auth_args+=("$arg")
-  done < <(omawsl_orphan_github_auth_args)
-  tags="$(curl -fsSL "${auth_args[@]}" "https://api.github.com/repos/$repo/tags" 2>/dev/null \
-    | jq -r '.[].name // empty' 2>/dev/null)" || tags=""
-  { grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" 2>/dev/null || true; } | sed 's/^v//' | sort -V | tail -n1
+  token="$(omawsl_github_token)"
+  [[ -n "$token" ]] && auth_args=(-H "Authorization: Bearer $token")
+
+  local tags
+  tags="$(curl -fsSL "https://api.github.com/repos/$repo/tags" "${auth_args[@]}" 2>/dev/null \
+    | jq -r '.[].name // empty | select(test("^v?[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("v")' 2>/dev/null)" || tags=""
+  [[ -n "$tags" ]] || return 0
+  sort -V <<< "$tags" | tail -n1
 }
 
 omawsl_orphan_latest_from_npm() {
@@ -145,8 +142,8 @@ omawsl_orphan_latest_from_npm() {
 }
 
 omawsl_orphan_tool_version_installed() {
-  local bin="${_OMAWSL_ORPHAN_BIN[$1]:-}"
-  [[ -n "$bin" ]] || return 1
+  local bin
+  bin="$(_omawsl_orphan_bin "$1")" || return 1
   omawsl_extract_semver "$("$bin" --version 2>/dev/null || true)"
 }
 
@@ -192,7 +189,7 @@ omawsl_orphan_tools_check_versions() {
   local slug
 
   local _OMAWSL_GITHUB_TOKEN_PREFETCHED
-  _OMAWSL_GITHUB_TOKEN_PREFETCHED="$(omawsl_orphan_github_token)"
+  _OMAWSL_GITHUB_TOKEN_PREFETCHED="$(omawsl_github_token)"
 
   for slug in "${slugs[@]}"; do
     (
@@ -214,10 +211,8 @@ omawsl_orphan_tools_check_versions() {
   done
 }
 
-omawsl_orphan_tools_format_line() {
-  local slug="$1" installed="$2" latest="$3"
-  local label status
-  label="$(omawsl_orphan_tool_label "$slug")"
+_omawsl_orphan_format_with_label() {
+  local label="$1" installed="$2" latest="$3" status
   if [[ -z "$latest" ]]; then
     status="unknown"
   elif [[ "$installed" == "$latest" ]]; then
@@ -227,6 +222,12 @@ omawsl_orphan_tools_format_line() {
   fi
   printf '%-22s current: %-10s latest: %-10s (%s)' \
     "$label" "${installed:-unknown}" "${latest:-unknown}" "$status"
+}
+
+omawsl_orphan_tools_format_line() {
+  local slug="$1" installed="$2" latest="$3" label
+  label="$(omawsl_orphan_tool_label "$slug")"
+  _omawsl_orphan_format_with_label "$label" "$installed" "$latest"
 }
 
 omawsl_orphan_tools_live_check() {
@@ -255,7 +256,7 @@ omawsl_orphan_tools_live_check() {
       printf '%s' "$el"
       if [[ -f "$tmp_dir/$slug.result" ]]; then
         IFS=$'\t' read -r installed latest < "$tmp_dir/$slug.result"
-        omawsl_orphan_tools_format_line "$slug" "$installed" "$latest"
+        _omawsl_orphan_format_with_label "${labels[$slug]}" "$installed" "$latest"
         printf '\n'
       else
         printf '%-22s checking...\n' "${labels[$slug]}"
@@ -268,7 +269,7 @@ omawsl_orphan_tools_live_check() {
   for slug in "${slugs[@]}"; do
     printf '%s' "$el"
     IFS=$'\t' read -r installed latest < "$tmp_dir/$slug.result"
-    omawsl_orphan_tools_format_line "$slug" "$installed" "$latest"
+    _omawsl_orphan_format_with_label "${labels[$slug]}" "$installed" "$latest"
     printf '\n'
   done
 }
@@ -278,21 +279,21 @@ omawsl_orphan_tools_live_check() {
 # ---------------------------------------------------------------------------
 
 omawsl_orphan_tool_apply_update() {
-  local slug="$1" label ok=1
+  local slug="$1" fn="${_OMAWSL_ORPHAN_UPDATER[$1]:-}"
+  if [[ -z "$fn" ]]; then
+    echo "omawsl: unknown orphan tool slug '$slug'" >&2
+    return 1
+  fi
+
+  local label ok=1
   label="$(omawsl_orphan_tool_label "$slug")"
+  "$fn" || ok=0
+
   case "$slug" in
-    zellij)      omawsl_zellij_install_steps || ok=0; omawsl_zellij_ensure_pane_frame_style ;;
-    lazydocker)  omawsl_lazydocker_install_steps || ok=0 ;;
-    starship)    omawsl_starship_install_steps || ok=0 ;;
-    opencode)    omawsl_opencode_install_steps || ok=0 ;;
-    claude)      omawsl_claude_cli_install_steps || ok=0 ;;
-    codex)       omawsl_codex_cli_install_steps || ok=0 ;;
-    antigravity) omawsl_antigravity_cli_install_steps || ok=0 ;;
-    gh-copilot)  omawsl_gh_copilot_install_steps || ok=0 ;;
-    aws)         omawsl_aws_cli_install_steps || ok=0 ;;
-    herdr)       omawsl_herdr_install_steps || ok=0; omawsl_herdr_handoff_if_stale ;;
-    *) echo "omawsl: unknown orphan tool slug '$slug'" >&2; return 1 ;;
+    zellij) omawsl_zellij_ensure_pane_frame_style ;;
+    herdr)  omawsl_herdr_handoff_if_stale ;;
   esac
+
   if [[ "$ok" -eq 0 ]]; then
     echo "omawsl: failed to update $label - skipping, continuing with the rest."
   else
@@ -311,9 +312,9 @@ omawsl_orphan_tools_installed_slugs() {
 omawsl_orphan_tools_update() {
   local -a slugs=()
   local slug
-  while IFS= read -r slug; do
-    [[ -n "$slug" ]] && slugs+=("$slug")
-  done < <(omawsl_orphan_tools_installed_slugs)
+  for slug in "${OMAWSL_ORPHAN_SLUGS[@]}"; do
+    omawsl_orphan_tool_installed "$slug" && slugs+=("$slug")
+  done
 
   # Starship is always expected; surface it for recovery if missing.
   if ! omawsl_orphan_tool_installed starship; then
@@ -358,7 +359,7 @@ omawsl_orphan_tools_update() {
 
   local preselected=""
   if [[ "${#selected[@]}" -gt 0 ]]; then
-    preselected="$(printf '%s\n' "${selected[@]}" | paste -sd, -)"
+    preselected="$(omawsl_join_csv "${selected[@]}")"
   fi
 
   local picked
