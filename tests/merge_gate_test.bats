@@ -8,12 +8,26 @@ setup() {
   RULESET="$REPO_ROOT/.github/rulesets/master.json"
 }
 
-@test "the ruleset requires exactly the two checks the runner and the workflow produce" {
+@test "the ruleset requires exactly the three checks the runner and the workflows produce" {
   run jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' "$RULESET"
   [ "$status" -eq 0 ]
-  [ "$(sort <<< "$output")" = "$(printf 'corporate-checklist\nmachine/personal')" ]
+  [ "$(sort <<< "$output")" = "$(printf 'corporate-checklist\nmachine/personal\npr-title')" ]
   grep -q '^OMAWSL_MACHINE_STATUS_CONTEXT="machine/personal"$' "$REPO_ROOT/tests/machine/run"
   grep -qE '^  corporate-checklist:$' "$REPO_ROOT/.github/workflows/corporate-checklist.yml"
+  grep -qE '^  pr-title:$' "$REPO_ROOT/.github/workflows/pr-title.yml"
+}
+
+@test "only GitHub Actions can satisfy pr-title" {
+  [ "$(jq '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | select(.context == "pr-title") | .integration_id' "$RULESET")" = 15368 ]
+}
+
+@test "the PR template has a Release notes section" {
+  grep -q '^## Release notes$' "$REPO_ROOT/.github/pull_request_template.md"
+}
+
+@test "CONTRIBUTING.md documents releases" {
+  grep -q '^## Releases$' "$REPO_ROOT/CONTRIBUTING.md"
+  grep -q '## Release notes' "$REPO_ROOT/CONTRIBUTING.md"
 }
 
 @test "the ruleset has no bypass and requires up-to-date branches" {

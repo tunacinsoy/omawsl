@@ -15,6 +15,23 @@
 3. **Corporate machine (by hand).** Work through the PR's `## Corporate machine` checklist on the corporate laptop. Tick each item as you go, and fill in `Tested commit:` with the commit you tested. The `corporate-checklist` check passes once every box is ticked and that commit is the PR's head.
 4. Merge. Any new push, or a branch that has fallen behind `master`, means re-testing both machines. The checks only count for the exact commit that lands.
 
+## Releases
+
+Merging a PR makes a GitHub release when its title says it changes what users get. The `pr-title` check (`.github/scripts/release.sh`) holds every PR to this:
+
+| Title starts with | Merging makes |
+|---|---|
+| `feat:` | a minor release: v1.2.0 → v1.3.0 |
+| `fix:`, `perf:`, `revert:` | a patch release: v1.2.0 → v1.2.1 |
+| a `!` before the colon, e.g. `feat!:` | a major release: v1.2.0 → v2.0.0 |
+| `docs:`, `test:`, `chore:`, `ci:`, `refactor:`, `build:`, `style:` | no release |
+
+An optional scope (`feat(herdr): ...`) and a leading series number (`[3/5] fix: ...`) are fine.
+
+A PR that makes a release fills in the template's `## Release notes` section: what users get, in 1-4 short bullets. On merge, `.github/workflows/release.yml` tags the merge commit with the next `vX.Y.Z` and publishes it as `omawsl X.Y.Z`, with that section, word for word, as the notes.
+
+The `version` file isn't the release number: it's the timestamp of the newest migration, which `omawsl migrate` reads.
+
 ## Adding a feature
 
 - **Machine checks:** add `tests/machine/<feature>.bats` for what the feature brings: real downloads, real binaries, real shell start-up. The runner's sandbox keeps them safe. A check never needs sudo, and anything it writes goes to the throwaway `HOME`.
@@ -38,7 +55,7 @@ omawsl is a solution for WSL, not for Windows: it **never starts a Windows progr
 
 `.github/rulesets/master.json` is the rule GitHub enforces on `master`:
 - changes arrive only through PRs;
-- both checks above are required on an up-to-date branch;
+- both checks above, and `pr-title` (see Releases), are required on an up-to-date branch;
 - there is no bypass.
 
 It was applied once with:
