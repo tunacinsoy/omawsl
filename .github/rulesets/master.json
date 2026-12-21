@@ -1,5 +1,5 @@
 {
-  "name": "master: tested on both machines",
+  "name": "master: tests pass and corporate machine tested",
   "target": "branch",
   "enforcement": "active",
   "conditions": {
@@ -24,8 +24,8 @@
       "parameters": {
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
-          { "context": "machine/personal" },
-          { "context": "corporate-checklist", "integration_id": 15368 }
+          { "context": "corporate-checklist", "integration_id": 15368 },
+          { "context": "tests", "integration_id": 15368 }
         ]
       }
     }

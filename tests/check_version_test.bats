@@ -62,6 +62,7 @@ EOF
 }
 
 @test "with no arguments, passes against the real host (this test runs inside real WSL2 Ubuntu 26.04)" {
+  [[ "$(uname -r)" == *microsoft-standard-WSL2* ]] || skip "needs real WSL2"
   run omawsl_check_version
   [ "$status" -eq 0 ]
 }

@@ -1,0 +1,22 @@
+# Required by master's ruleset (see CONTRIBUTING.md): the bats suite must
+# pass on Ubuntu for the PR's head commit. Runs the same tests/run a laptop
+# does, so CI and a local run can't disagree. Not path-filtered: a required
+# check that skips a PR would leave it waiting forever.
+name: tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the bats suite in the Ubuntu 26.04 test image
+        run: tests/run

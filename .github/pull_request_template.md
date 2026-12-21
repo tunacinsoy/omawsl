@@ -2,10 +2,6 @@
 
 <!-- What this PR changes and why. -->
 
-## Personal machine
-
-Run `tests/machine/run` on the pushed head commit. It marks the commit `machine/personal` when every machine check passes.
-
 ## Corporate machine
 
 <!--

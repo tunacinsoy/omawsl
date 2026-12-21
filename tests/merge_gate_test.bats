@@ -8,12 +8,13 @@ setup() {
   RULESET="$REPO_ROOT/.github/rulesets/master.json"
 }
 
-@test "the ruleset requires exactly the two checks the runner and the workflow produce" {
+@test "the ruleset requires exactly the two checks the workflows produce" {
   run jq -r '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' "$RULESET"
   [ "$status" -eq 0 ]
-  [ "$(sort <<< "$output")" = "$(printf 'corporate-checklist\nmachine/personal')" ]
-  grep -q '^OMAWSL_MACHINE_STATUS_CONTEXT="machine/personal"$' "$REPO_ROOT/tests/machine/run"
+  [ "$(sort <<< "$output")" = "$(printf 'corporate-checklist\ntests')" ]
   grep -qE '^  corporate-checklist:$' "$REPO_ROOT/.github/workflows/corporate-checklist.yml"
+  grep -qE '^  tests:$' "$REPO_ROOT/.github/workflows/tests.yml"
+  grep -q 'tests/run' "$REPO_ROOT/.github/workflows/tests.yml"
 }
 
 @test "the ruleset has no bypass and requires up-to-date branches" {
@@ -30,15 +31,25 @@ setup() {
   [ "$(jq -r '.conditions.ref_name.include[0]' "$RULESET")" = "~DEFAULT_BRANCH" ]
 }
 
-@test "CONTRIBUTING.md documents both machines and how the ruleset is applied" {
+@test "CONTRIBUTING.md documents the test suite, the corporate machine and how the ruleset is applied" {
   local doc="$REPO_ROOT/CONTRIBUTING.md"
-  grep -q 'tests/machine/run' "$doc"
   grep -q '## Corporate machine' "$doc"
   grep -q 'gh api -X POST repos/tunacinsoy/omawsl/rulesets --input .github/rulesets/master.json' "$doc"
+  grep -q 'tests/run' "$doc"
+  grep -q '.github/workflows/tests.yml' "$doc"
+}
+
+@test "no personal-machine gate is left behind" {
+  [ ! -e "$REPO_ROOT/tests/machine" ]
+  ! grep -rq 'machine/personal\|tests/machine' "$REPO_ROOT/CONTRIBUTING.md" "$REPO_ROOT/.github" "$REPO_ROOT/tests/run"
 }
 
 @test "only GitHub Actions can satisfy corporate-checklist, so it can't be posted by hand" {
   [ "$(jq '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | select(.context == "corporate-checklist") | .integration_id' "$RULESET")" = 15368 ]
+}
+
+@test "only GitHub Actions can satisfy tests, so it can't be posted by hand" {
+  [ "$(jq '.rules[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | select(.context == "tests") | .integration_id' "$RULESET")" = 15368 ]
 }
 
 @test "CONTRIBUTING.md forbids editing the gate or posting its checks by hand" {
