@@ -24,7 +24,7 @@ OMAWSL_HERDR_NOTIFY_LABEL_SOUND="Sound"
 OMAWSL_HERDR_NOTIFY_LABEL_OFF="Off"
 
 # ---------------------------------------------------------------------------
-# Pure-bash string, version, and CSV utilities
+# Pure-bash string, version, line, and CSV utilities
 # ---------------------------------------------------------------------------
 
 # omawsl_version_ge <version> <minimum>
@@ -51,10 +51,23 @@ omawsl_extract_semver() {
   return 0
 }
 
+# omawsl_lines_has <multiline_text> <needle>
+# Exact whole-line membership check in pure bash (zero forks, zero SIGPIPE).
+omawsl_lines_has() {
+  [[ -n "$1" && $'\n'"$1"$'\n' == *$'\n'"$2"$'\n'* ]]
+}
+
 # omawsl_list_has <csv> <item>
 # Whole-token membership check on a comma-delimited string.
 omawsl_list_has() {
   [[ ",$1," == *",$2,"* ]]
+}
+
+# omawsl_join_csv <items...>
+# Joins arguments with commas in pure bash (zero forks).
+omawsl_join_csv() {
+  local IFS=','
+  printf '%s\n' "$*"
 }
 
 # omawsl_merge_csv <a> <b>
@@ -128,20 +141,25 @@ omawsl_cursor_reachable() {
   command -v cursor &>/dev/null
 }
 
-# omawsl_ubuntu_codename
-# Reads VERSION_CODENAME from /etc/os-release in pure bash without sourcing it.
-omawsl_ubuntu_codename() {
-  local file="${1:-/etc/os-release}" line val=""
+# omawsl_os_release_field <field> [file]
+# Reads one KEY=value field from /etc/os-release in pure bash without sourcing it.
+omawsl_os_release_field() {
+  local field="$1" file="${2:-/etc/os-release}" line val=""
   [[ -f "$file" ]] || return 1
   while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" == VERSION_CODENAME=* ]]; then
-      val="${line#VERSION_CODENAME=}"
+    if [[ "$line" == "${field}="* ]]; then
+      val="${line#${field}=}"
       val="${val%\"}"
       val="${val#\"}"
       break
     fi
   done < "$file"
   [[ -n "$val" ]] && printf '%s\n' "$val"
+}
+
+# omawsl_ubuntu_codename [file]
+omawsl_ubuntu_codename() {
+  omawsl_os_release_field VERSION_CODENAME "${1:-/etc/os-release}"
 }
 
 # omawsl_windows_userprofile
@@ -193,8 +211,47 @@ omawsl_testing_branch() {
 }
 
 # ---------------------------------------------------------------------------
+# GitHub API helpers
+# ---------------------------------------------------------------------------
+
+# omawsl_github_token
+# Resolves a GitHub token (GH_TOKEN > GITHUB_TOKEN > gh auth token) to avoid
+# anonymous API rate limits on shared corporate NAT IPs.
+omawsl_github_token() {
+  if [[ -n "${_OMAWSL_GITHUB_TOKEN_PREFETCHED+x}" ]]; then
+    printf '%s\n' "$_OMAWSL_GITHUB_TOKEN_PREFETCHED"
+  elif [[ -n "${GH_TOKEN:-}" ]]; then
+    printf '%s\n' "$GH_TOKEN"
+  elif [[ -n "${GITHUB_TOKEN:-}" ]]; then
+    printf '%s\n' "$GITHUB_TOKEN"
+  elif command -v gh &>/dev/null; then
+    gh auth token 2>/dev/null || true
+  fi
+}
+
+# omawsl_github_latest_tag <owner/repo>
+# Fetches the latest GitHub release tag (leading 'v' stripped). Uses optional
+# auth and parses JSON via jq (or pure-bash fallback before jq is installed).
+omawsl_github_latest_tag() {
+  local repo="$1" token="" body="" tag=""
+  local -a auth_args=()
+  token="$(omawsl_github_token)"
+  [[ -n "$token" ]] && auth_args=(-H "Authorization: Bearer $token")
+
+  body="$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" "${auth_args[@]}" 2>/dev/null)" || return 0
+  if command -v jq &>/dev/null; then
+    tag="$(jq -r '.tag_name // empty' <<< "$body" 2>/dev/null)" || tag=""
+  elif [[ "$body" =~ \"tag_name\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]]; then
+    tag="${BASH_REMATCH[1]}"
+  fi
+  printf '%s\n' "${tag#v}"
+}
+
+# ---------------------------------------------------------------------------
 # Persisted state (choices.env & version)
 # ---------------------------------------------------------------------------
+
+declare -gA OMAWSL_CHOICES=()
 
 omawsl_choices_dir() {
   printf '%s\n' "${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}"
@@ -248,8 +305,28 @@ omawsl_save_choice() {
   omawsl_save_choices "$1" "$2"
 }
 
+# omawsl_load_choices
+# Reads choices.env once in pure bash into the associative array OMAWSL_CHOICES
+# (zero forks, never eval'd or sourced).
+omawsl_load_choices() {
+  OMAWSL_CHOICES=()
+  local file="${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}/choices.env"
+  [[ -f "$file" ]] || return 0
+  local line key val
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == *=* ]] || continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    val="${val#\"}"
+    val="${val%\"}"
+    val="${val//\\\"/\"}"
+    val="${val//\\\\/\\}"
+    OMAWSL_CHOICES["$key"]="$val"
+  done < "$file"
+}
+
 # omawsl_load_choice <key>
-# Pure-bash reader for choices.env (zero forks, never eval'd or sourced).
+# Pure-bash reader for a single key in choices.env (zero forks, never eval'd).
 omawsl_load_choice() {
   local key="$1"
   local file="${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}/choices.env"
@@ -336,7 +413,7 @@ omawsl_sed_replace() {
 
 _OMAWSL_APT_UPDATED="${_OMAWSL_APT_UPDATED:-0}"
 
-# Runs `sudo apt-get update -qq` once per process session (avoids 4-5 redundant
+# Runs `sudo apt-get update -qq` once per process session (avoids redundant
 # cache refreshes during a full install.sh run, while staying standalone-safe).
 omawsl_apt_update_once() {
   [[ "$_OMAWSL_APT_UPDATED" -eq 1 ]] && return 0
@@ -419,4 +496,19 @@ omawsl_uninstall_npm_cli_wrapper() {
     mise exec node@lts -- npm uninstall -g "$package" || true
   fi
   rm -f "$HOME/.local/bin/$bin_name"
+}
+
+# omawsl_gh_copilot_remove_old_extension
+# Removes the deprecated `gh-copilot` gh extension (superseded by standalone
+# `@github/copilot`). Drains `gh extension list` into a variable to avoid
+# SIGPIPE under pipefail.
+omawsl_gh_copilot_remove_old_extension() {
+  local exts line
+  exts="$(gh extension list 2>/dev/null || true)"
+  while IFS= read -r line; do
+    if [[ "$line" == "gh-copilot"* || "$line" == "gh copilot"* ]]; then
+      gh extension remove gh-copilot 2>/dev/null || true
+      return 0
+    fi
+  done <<< "$exts"
 }
