@@ -1,25 +1,21 @@
 # omawsl bashrc - baseline dev environment configuration for WSL2 Ubuntu.
 
 case $- in
-    *i*) ;;
-      *) return;;
+  *i*) ;;
+    *) return ;;
 esac
 
-HISTCONTROL=ignoreboth
-HISTSIZE=10000
-HISTFILESIZE=20000
-shopt -s histappend
-shopt -s checkwinsize
+# ---------------------------------------------------------------------------
+# Environment (always exported, including before multiplexer exec)
+# ---------------------------------------------------------------------------
 
-# Neovim is the only one of omawsl's 8 optional editor/AI-tool choices that's
-# a general-purpose terminal text editor suited to $EDITOR/$VISUAL (VS
-# Code/Cursor are GUI apps, the rest are AI coding agents, not blocking
-# terminal editors) - so there's no real "which one is preferred" choice to
-# make here, just whether nvim was installed at all. Falls back to nano
-# (confirmed part of Ubuntu's base install, not something omawsl installs
-# itself) so $EDITOR always points at something that exists, matching the
-# same `command -v X &>/dev/null` guard already used below for every other
-# optional tool in this file.
+for _omawsl_dir in "$HOME/.local/bin" "$HOME/.opencode/bin"; do
+  if [[ -d "$_omawsl_dir" && ":$PATH:" != *":$_omawsl_dir:"* ]]; then
+    export PATH="$_omawsl_dir:$PATH"
+  fi
+done
+unset _omawsl_dir
+
 if command -v nvim &>/dev/null; then
   export EDITOR=nvim
   export VISUAL=nvim
@@ -28,201 +24,70 @@ else
   export VISUAL=nano
 fi
 
-# Only points at omawsl's own inputrc when the user (or a corp policy) has
-# no ~/.inputrc of their own - corp-safe config editing policy.
-# ${BASH_SOURCE[0]} here resolves to this file's own real path (baked in
-# by a-shell.sh's source line), so this needs no separate path variable.
-if [ -z "${INPUTRC:-}" ] && [ ! -f "$HOME/.inputrc" ]; then
-  export INPUTRC="$(dirname "${BASH_SOURCE[0]}")/inputrc"
+# Only point INPUTRC at omawsl's copy when the user has no ~/.inputrc of their own.
+if [[ -z "${INPUTRC:-}" && ! -f "$HOME/.inputrc" ]]; then
+  _omawsl_rc_dir="${BASH_SOURCE[0]%/*}"
+  [[ "$_omawsl_rc_dir" == "${BASH_SOURCE[0]}" ]] && _omawsl_rc_dir="."
+  export INPUTRC="$_omawsl_rc_dir/inputrc"
+  unset _omawsl_rc_dir
 fi
 
-if command -v eza &>/dev/null; then
-  alias ls='eza -lh --group-directories-first --icons=auto'
-  alias lsa='ls -a'
-  alias ll='eza -la'
-  alias lt='eza --tree --level=2 --long --icons --git'
-  alias lta='lt -a'
-  alias tree='eza --tree'
-else
-  alias ll='ls -la'
-fi
-
-# apt's `bat` package installs its binary as `batcat` (name collision with
-# an unrelated pre-existing Debian package called `bat`) - checking for
-# `bat` here would never be true on Ubuntu.
-if command -v batcat &>/dev/null; then
-  alias cat='batcat --paging=never'
-fi
-
-# Same Debian/Ubuntu package-name-collision situation as bat/batcat above:
-# apt's `fd-find` package installs its binary as `fdfind`.
-if command -v fdfind &>/dev/null; then
-  alias fd='fdfind'
-fi
-
-if command -v fzf &>/dev/null && command -v batcat &>/dev/null; then
-  alias ff="fzf --preview 'batcat --style=numbers --color=always {}'"
-fi
-
-if command -v zoxide &>/dev/null; then
-  if command -v starship &>/dev/null; then
-    # _ZO_DOCTOR=0 suppresses zoxide's own "possible configuration issue"
-    # self-check, which false-positives specifically when starship also
-    # runs (as it does, later in this file - see the starship section
-    # below for why it has to be last) - so this is scoped to only fire
-    # when starship is actually present, leaving the doctor's diagnostic
-    # intact for zoxide-only hosts where a warning would mean a real
-    # misconfiguration. zoxide's hook keeps working either way: starship's
-    # init clobbers PROMPT_COMMAND down to the literal string
-    # "starship_precmd", but only after stashing whatever was already in
-    # there (zoxide's "__zoxide_hook;") into STARSHIP_PROMPT_COMMAND, which
-    # starship_precmd still `eval`s every prompt. zoxide's doctor check,
-    # though, just does a literal substring search for '__zoxide_hook' in
-    # $PROMPT_COMMAND, which no longer finds it once starship's rewritten
-    # that variable - a false positive on an already-working hook, not a
-    # real misconfiguration. Confirmed reproducible with the real zoxide
-    # 0.9.8 + starship binaries: `bash -i -c 'cd /tmp'` prints the warning
-    # with this unset (zoxide's own default) and stays silent with it set
-    # to 0. The hook installation itself is a separate, unconditional code
-    # path in zoxide's init script - not gated by _ZO_DOCTOR at all - so
-    # suppressing the doctor's warning here can't disable the hook it's
-    # complaining about. No `export`: zoxide's own init script defines
-    # `__zoxide_doctor` as a plain bash function that reads this var
-    # in-process each time `cd` is invoked, not a subprocess, so a bare
-    # assignment in this same shell is enough. See zoxide's own init
-    # output for the check itself and its documented opt-out.
-    _ZO_DOCTOR=0
-  fi
-  eval "$(zoxide init bash)"
-  alias cd='z'
-fi
-
-alias ..='cd ..'
-alias ...='cd ../..'
-alias ....='cd ../../..'
-
-if command -v fzf &>/dev/null; then
-  # shellcheck disable=SC1091
-  source /usr/share/doc/fzf/examples/key-bindings.bash 2>/dev/null || true
-  # fzf's own completion triggers (e.g. `**<Tab>`), separate from the
-  # key-bindings file above - not present on every Ubuntu/fzf version, so
-  # guarded the same defensive way.
-  # shellcheck disable=SC1091
-  source /usr/share/bash-completion/completions/fzf 2>/dev/null || true
-fi
-
-# System-wide tab completion (git, docker, apt, and many other commands) -
-# apt-installed explicitly (see apps-terminal.sh), but sourcing it here is
-# what actually activates it for interactive shells.
-# shellcheck disable=SC1091
-source /usr/share/bash-completion/bash_completion 2>/dev/null || true
-
-if command -v git &>/dev/null; then
-  alias g='git'
-  alias gcm='git commit -m'
-  alias gcam='git commit -a -m'
-  alias gcad='git commit -a --amend'
-fi
-
-if command -v docker &>/dev/null; then
-  alias d='docker'
-fi
-
-if command -v lazygit &>/dev/null; then
-  alias lzg='lazygit'
-fi
-
-if command -v nvim &>/dev/null; then
-  n() { if [ "$#" -eq 0 ]; then nvim .; else nvim "$@"; fi; }
-fi
-
-# Must come before the lazydocker/mise/rails checks below: those tools
-# (like nvim above) aren't on PATH until this runs, so checking for them
-# first would always fail and silently skip - confirmed as a real bug on
-# an actual WSL2 run for mise (`mise --version` worked from a later shell
-# only because this export ran unconditionally, but `mise activate` never
-# fired, so `go`/`ruby`/`gem` were never actually reachable).
-if [ -d "$HOME/.local/bin" ]; then
-  export PATH="$HOME/.local/bin:$PATH"
-fi
-
-# lazydocker has no apt package - it installs to $HOME/.local/bin, only
-# reachable after the PATH export above.
-if command -v lazydocker &>/dev/null; then
-  alias lzd='lazydocker'
-fi
-
-if command -v mise &>/dev/null; then
-  eval "$(mise activate bash)"
-fi
-
-# rails isn't installed via apt - it's `gem install`'d under mise's
-# managed Ruby, so its binary only becomes reachable once mise's shims are
-# on PATH via the activation above, not any earlier.
-if command -v rails &>/dev/null; then
-  alias r='rails'
-fi
-
-# opencode's installer places its binary here, not $HOME/.local/bin like
-# mise/lazydocker/claude - needs its own PATH entry.
-if [ -d "$HOME/.opencode/bin" ]; then
-  export PATH="$HOME/.opencode/bin:$PATH"
-fi
-
-# zellij keeps its sockets in $XDG_RUNTIME_DIR/zellij by default, but on
-# WSL /run/user/<uid> isn't ours to rely on: WSL init bind-mounts WSLg's
-# runtime dir there and systemd-logind's user-runtime-dir@ mounts its own
-# tmpfs over it, each on its own schedule (microsoft/WSL#8842, #13186) -
-# when it's missing, zellij tries to mkdir it inside root-owned /run/user
-# and dies with "failed to create the Zellij socket directory ...
-# Permission denied" (issue #34). /tmp/zellij-<uid> is the directory zellij
-# itself falls back to when XDG_RUNTIME_DIR is unset, and only zellij uses
-# it. Exported in every interactive shell, not just right before the
-# auto-launch below, so a zellij started any other way (typed in a Herdr
-# pane or a plain shell) uses it too and sees the same sessions. A
-# ZELLIJ_SOCKET_DIR the user already set wins. $UID, not $(id -u): this
-# runs in every pane, so no fork.
+# Pin zellij's socket dir to /tmp/zellij-$UID in every shell: WSL's /run/user/<uid>
+# can disappear or be remounted across WSLg/systemd-logind races (issue #34).
 if command -v zellij &>/dev/null; then
   export ZELLIJ_SOCKET_DIR="${ZELLIJ_SOCKET_DIR:-/tmp/zellij-$UID}"
 fi
 
-# Omakub parity: every new interactive shell drops straight into zellij -
-# upstream does this via Alacritty's own `[shell] program = "zellij"`
-# config; omawsl has no Alacritty equivalent (Windows Terminal's WSL
-# profile is dynamically generated per machine with its own GUID, too
-# fragile to target directly), so the same effect is achieved here
-# instead - terminal-emulator-agnostic, works the same in Windows
-# Terminal, VS Code's integrated terminal, or over SSH. Guarded on $ZELLIJ
-# (which zellij itself sets in any shell it spawns) so opening a new
-# pane/tab INSIDE an existing session doesn't try to exec another zellij -
-# the same guard zellij's own docs recommend. Computed here (rather than
-# inline at the exec site below) so the starship section right after can
-# skip its own subprocess spawn in this same condition - this outer
-# shell's prompt is discarded the instant exec replaces it, so evaluating
-# `starship init` for it would be a wasted fork.
-#
-# Which multiplexer comes from OMAWSL_MULTIPLEXER in choices.env: "herdr"
-# (issue #10 - configs/herdr.toml ports zellij.kdl's keymap) or anything
-# else, including unset, means zellij - so every install that predates the
-# choice keeps exactly what it had. Both nesting guards apply whichever is
-# chosen ($HERDR_ENV=1 is Herdr's equivalent of $ZELLIJ), so a pane of one
-# never execs the other inside it. A chosen Herdr that isn't installed
-# falls back to zellij rather than a bare shell.
-_omawsl_multiplexer=""
-if [[ -z "${ZELLIJ:-}" && -z "${HERDR_ENV:-}" ]]; then
-  _omawsl_multiplexer="$(grep -m1 '^OMAWSL_MULTIPLEXER=' "${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}/choices.env" 2>/dev/null | cut -d'"' -f2)"
-  if [[ "$_omawsl_multiplexer" != herdr ]] || ! command -v herdr &>/dev/null; then
-    _omawsl_multiplexer=zellij
+# Read persisted shell choices once in pure bash (zero forks).
+_omawsl_choices_file="${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}/choices.env"
+_omawsl_multiplexer_choice=""
+_omawsl_font_mode=""
+if [[ -f "$_omawsl_choices_file" ]]; then
+  while IFS= read -r _omawsl_line || [[ -n "$_omawsl_line" ]]; do
+    case "$_omawsl_line" in
+      OMAWSL_MULTIPLEXER=*)
+        _omawsl_multiplexer_choice="${_omawsl_line#OMAWSL_MULTIPLEXER=\"}"
+        _omawsl_multiplexer_choice="${_omawsl_multiplexer_choice%\"}"
+        ;;
+      OMAWSL_FONT_MODE=*)
+        _omawsl_font_mode="${_omawsl_line#OMAWSL_FONT_MODE=\"}"
+        _omawsl_font_mode="${_omawsl_font_mode%\"}"
+        ;;
+    esac
+  done < "$_omawsl_choices_file"
+fi
+unset _omawsl_choices_file _omawsl_line
+
+_omawsl_cascadia_mono=0
+[[ "$_omawsl_font_mode" == "Cascadia Mono"* ]] && _omawsl_cascadia_mono=1
+unset _omawsl_font_mode
+
+# Always sync STARSHIP_CONFIG in both branches so re-sourcing after a font switch
+# never leaks a stale value into inner panes.
+if command -v starship &>/dev/null; then
+  if [[ "$_omawsl_cascadia_mono" -eq 1 ]]; then
+    export STARSHIP_CONFIG="$HOME/.config/starship-plain.toml"
+  else
+    unset STARSHIP_CONFIG
   fi
-  command -v "$_omawsl_multiplexer" &>/dev/null || _omawsl_multiplexer=""
 fi
 
-# /tmp outlives a WSL restart unless systemd cleans it, so the socket dir -
-# or a directory zellij made inside it - can be left owned by root, e.g. by
-# `sudo -E zellij`, which keeps the ZELLIJ_SOCKET_DIR exported above.
-# zellij can't recover from that and would take the terminal down with it
-# on exec, so check first and stay in a plain shell instead. Decided here,
-# before starship below, so that plain shell still gets its prompt.
+# ---------------------------------------------------------------------------
+# Outer-shell multiplexer resolution & zellij fast path
+# ---------------------------------------------------------------------------
+
+_omawsl_multiplexer=""
+if [[ -z "${ZELLIJ:-}" && -z "${HERDR_ENV:-}" ]]; then
+  if [[ "$_omawsl_multiplexer_choice" == herdr ]] && command -v herdr &>/dev/null; then
+    _omawsl_multiplexer=herdr
+  elif command -v zellij &>/dev/null; then
+    _omawsl_multiplexer=zellij
+  fi
+fi
+unset _omawsl_multiplexer_choice
+
+# Verify the zellij socket dir (and any subdir inside it) is owned by this user
+# before exec'ing; a root-owned dir from `sudo -E zellij` would kill the terminal.
 if [[ "$_omawsl_multiplexer" == zellij ]]; then
   mkdir -p -m 700 "$ZELLIJ_SOCKET_DIR" 2>/dev/null
   _omawsl_zellij_unusable=""
@@ -241,34 +106,114 @@ if [[ "$_omawsl_multiplexer" == zellij ]]; then
   unset _omawsl_zellij_unusable
 fi
 
-# Starship: starship's own README says to add its init line at the END of .bashrc,
-# after any other tool that also hooks PROMPT_COMMAND (zoxide/mise above) -
-# starship/starship#6093 documents hooks registered after starship's own
-# breaking the chain. Placed last (but still before the multiplexer exec
-# below, which replaces this shell process outright) so starship's
-# language-version modules read the already-updated PATH/env from those
-# tools' own hooks, not a stale value from before they ran.
-OMAWSL_FONT_MODE="$(grep -m1 '^OMAWSL_FONT_MODE=' "${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}/choices.env" 2>/dev/null | cut -d'"' -f2)"
-_omawsl_cascadia_mono=0
-[[ "$OMAWSL_FONT_MODE" == "Cascadia Mono"* ]] && _omawsl_cascadia_mono=1
-if command -v starship &>/dev/null; then
-  # Set on every source, both branches - otherwise a font-mode switch
-  # (re-sourcing this file, or a fresh pane inheriting the outer shell's
-  # exported env across the exec below) would leave a stale value from
-  # whichever mode was active last time this ran instead of tracking the
-  # current choices.env.
-  if [[ "$_omawsl_cascadia_mono" -eq 1 ]]; then
-    export STARSHIP_CONFIG="$HOME/.config/starship-plain.toml"
-  else
-    unset STARSHIP_CONFIG
+# Fast path: `exec zellij` immediately replaces this outer shell, discarding all
+# aliases, completions, and prompt hooks. Launch it now so inner panes do the
+# interactive init once instead of doing it twice on every new terminal.
+if [[ "$_omawsl_multiplexer" == zellij ]]; then
+  # Re-pin pane_frame_style if zellij regenerated config.kdl on a schema bump.
+  _omawsl_zellij_config="$HOME/.config/zellij/config.kdl"
+  if [[ -f "$_omawsl_zellij_config" ]]; then
+    _omawsl_has_frame_style=0
+    while IFS= read -r _omawsl_line || [[ -n "$_omawsl_line" ]]; do
+      if [[ "$_omawsl_line" =~ ^[[:space:]]*pane_frame_style([[:space:]]|$) ]]; then
+        _omawsl_has_frame_style=1
+        break
+      fi
+    done < "$_omawsl_zellij_config"
+    if [[ "$_omawsl_has_frame_style" -eq 0 ]]; then
+      printf '\n// omawsl: pin the classic full-box pane frame - see configs/zellij.kdl\npane_frame_style "full"\n' >> "$_omawsl_zellij_config"
+    fi
+    unset _omawsl_has_frame_style _omawsl_line
   fi
+  unset _omawsl_zellij_config _omawsl_multiplexer _omawsl_cascadia_mono
+  exec zellij
+  return 0
+fi
+
+# ---------------------------------------------------------------------------
+# Interactive shell configuration (inner panes, plain shells, Herdr outer)
+# ---------------------------------------------------------------------------
+
+HISTCONTROL=ignoreboth
+HISTSIZE=10000
+HISTFILESIZE=20000
+shopt -s histappend
+shopt -s checkwinsize
+
+if command -v eza &>/dev/null; then
+  alias ls='eza -lh --group-directories-first --icons=auto'
+  alias lsa='ls -a'
+  alias ll='eza -la'
+  alias lt='eza --tree --level=2 --long --icons --git'
+  alias lta='lt -a'
+  alias tree='eza --tree'
+else
+  alias ll='ls -la'
+fi
+
+if command -v batcat &>/dev/null; then
+  alias cat='batcat --paging=never'
+fi
+
+if command -v fdfind &>/dev/null; then
+  alias fd='fdfind'
+fi
+
+if command -v fzf &>/dev/null && command -v batcat &>/dev/null; then
+  alias ff="fzf --preview 'batcat --style=numbers --color=always {}'"
+fi
+
+if command -v zoxide &>/dev/null; then
+  # Silence zoxide's doctor false positive when starship wraps PROMPT_COMMAND.
+  command -v starship &>/dev/null && _ZO_DOCTOR=0
+  eval "$(zoxide init bash)"
+  alias cd='z'
+fi
+
+alias ..='cd ..'
+alias ...='cd ../..'
+alias ....='cd ../../..'
+
+if command -v fzf &>/dev/null; then
+  # shellcheck disable=SC1091
+  [[ -r /usr/share/doc/fzf/examples/key-bindings.bash ]] && source /usr/share/doc/fzf/examples/key-bindings.bash
+  # shellcheck disable=SC1091
+  [[ -r /usr/share/bash-completion/completions/fzf ]] && source /usr/share/bash-completion/completions/fzf
+fi
+
+# shellcheck disable=SC1091
+[[ -r /usr/share/bash-completion/bash_completion ]] && source /usr/share/bash-completion/bash_completion
+
+if command -v git &>/dev/null; then
+  alias g='git'
+  alias gcm='git commit -m'
+  alias gcam='git commit -a -m'
+  alias gcad='git commit -a --amend'
+fi
+
+command -v docker &>/dev/null && alias d='docker'
+command -v lazygit &>/dev/null && alias lzg='lazygit'
+command -v lazydocker &>/dev/null && alias lzd='lazydocker'
+
+if command -v nvim &>/dev/null; then
+  n() { if [[ $# -eq 0 ]]; then nvim .; else nvim "$@"; fi; }
+fi
+
+if command -v mise &>/dev/null; then
+  eval "$(mise activate bash)"
+fi
+
+command -v rails &>/dev/null && alias r='rails'
+
+# ---------------------------------------------------------------------------
+# Prompt (must run after zoxide and mise so starship wraps their hooks)
+# ---------------------------------------------------------------------------
+
+if command -v starship &>/dev/null; then
   if [[ -z "$_omawsl_multiplexer" ]]; then
     eval "$(starship init bash)"
   fi
 else
-  # Pre-starship fallback - offline/failed install, or a checkout that
-  # predates this feature and hasn't finished migrating yet (Task 6).
-  # Exact byte-for-byte copy of the old static PS1 logic this replaces.
   if [[ "$_omawsl_cascadia_mono" -eq 1 ]]; then
     PS1='\u@\h:\w\$ '
   else
@@ -276,47 +221,13 @@ else
   fi
   PS1="\[\e]0;\w\a\]$PS1"
 fi
-unset OMAWSL_FONT_MODE _omawsl_cascadia_mono
 
-# Must be the very last thing in this file: `exec` replaces the current
-# shell process, so nothing after this line would ever run.
-if [[ "$_omawsl_multiplexer" == zellij ]]; then
-  # Re-pin pane_frame_style right before every zellij launch, not just once
-  # in apps-terminal.sh's install/update path: zellij auto-regenerates
-  # ~/.config/zellij/config.kdl (backing the old one up to config.kdl.bak)
-  # on breaking config-schema bumps, but it does that lazily, the next
-  # time zellij itself actually starts - not at whatever earlier moment
-  # `omawsl update` happened to fetch the new binary. That regenerated
-  # file always reflects zellij's *current* default for anything the old
-  # file never set explicitly, and pane_frame_style's own default silently
-  # changed from "full" (a full border around each pane) to "titles" (a
-  # single title line) in zellij 0.45.0 - so every config.kdl that
-  # predates this line got silently reskinned on its very next zellij
-  # launch after that regeneration, with no omawsl file ever appearing to
-  # change. Checking here, right before every exec, is the only point
-  # that's guaranteed to run after zellij's own last regeneration and
-  # before its next launch. Content-checked and idempotent, same
-  # guarded-append convention as every other shared-file touch in this
-  # repo (docs/config-safety.md): a no-op if the setting is already
-  # present, whatever its value, so a deliberate override is never
-  # clobbered. Kept deliberately dependency-free (no sourcing another
-  # omawsl script) since this runs on every single interactive shell.
-  _omawsl_zellij_config="$HOME/.config/zellij/config.kdl"
-  if [[ -f "$_omawsl_zellij_config" ]] && ! grep -qE '^[[:space:]]*pane_frame_style\b' "$_omawsl_zellij_config"; then
-    printf '\n// omawsl: pin the classic full-box pane frame - see configs/zellij.kdl\npane_frame_style "full"\n' >> "$_omawsl_zellij_config"
-  fi
-  unset _omawsl_zellij_config
+# ---------------------------------------------------------------------------
+# Herdr launch (not exec'd so a quick startup crash falls back to a plain shell)
+# ---------------------------------------------------------------------------
 
+if [[ "$_omawsl_multiplexer" == herdr ]]; then
   unset _omawsl_multiplexer
-  exec zellij
-elif [[ "$_omawsl_multiplexer" == herdr ]]; then
-  unset _omawsl_multiplexer
-  # Not exec'd, unlike zellij: Herdr is pre-1.0, and a client that dies on
-  # startup (a crash, a client/server mismatch right after an update) would
-  # otherwise close every new terminal instantly, leaving no shell to run
-  # `omawsl multiplexer zellij` from. A clean exit (detach/quit), or one
-  # after a real session, still closes the terminal exactly like exec;
-  # only a quick failure drops to a plain shell instead.
   _omawsl_herdr_started=$SECONDS
   if herdr || ((SECONDS - _omawsl_herdr_started >= 3)); then
     exit 0
@@ -324,4 +235,5 @@ elif [[ "$_omawsl_multiplexer" == herdr ]]; then
   unset _omawsl_herdr_started
   echo "omawsl: Herdr failed to start - this is a plain shell. Switch back with: omawsl multiplexer zellij" >&2
 fi
-unset _omawsl_multiplexer
+
+unset _omawsl_multiplexer _omawsl_cascadia_mono

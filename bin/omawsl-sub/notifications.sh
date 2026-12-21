@@ -1,18 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OMAWSL_ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
+fi
 # shellcheck source=../../install/lib.sh
 source "$OMAWSL_ROOT_DIR/install/lib.sh"
 # shellcheck source=../../install/terminal/app-herdr.sh
 source "$OMAWSL_ROOT_DIR/install/terminal/app-herdr.sh"
 
-# omawsl_notifications_set <sound|off>
-# Saves whether Herdr plays a sound when an agent finished or needs input.
-# With a Herdr config, it's set up right away and only saved once that
-# worked (a failed package install keeps the previous choice). Without one, it's
-# just saved - omawsl_install_herdr_config applies it when Herdr is chosen.
 omawsl_notifications_set() {
   local slug
   slug="$(omawsl_herdr_notifications_slug "$1")"
@@ -20,6 +17,7 @@ omawsl_notifications_set() {
     echo "omawsl: unknown notifications choice '$1' - choose sound or off." >&2
     return 1
   fi
+
   if [[ -f "$HOME/.config/herdr/config.toml" ]]; then
     omawsl_herdr_setup_notifications "$slug" || return 1
     omawsl_save_choice OMAWSL_HERDR_NOTIFICATIONS "$slug"
@@ -30,9 +28,6 @@ omawsl_notifications_set() {
   fi
 }
 
-# omawsl_notifications_command [sound|off]
-# Entry point for `bin/omawsl notifications`. With no argument, asks via
-# gum; cancelling the picker changes nothing.
 omawsl_notifications_command() {
   local input="${1:-}"
   if [[ -z "$input" ]]; then

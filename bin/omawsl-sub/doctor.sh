@@ -1,112 +1,80 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OMAWSL_ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
+fi
 # shellcheck source=../../install/lib.sh
 source "$OMAWSL_ROOT_DIR/install/lib.sh"
 # shellcheck source=items.sh
-source "$SCRIPT_DIR/items.sh"
+source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/items.sh"
 # shellcheck source=../../install/terminal/docker.sh
 source "$OMAWSL_ROOT_DIR/install/terminal/docker.sh"
 
-# omawsl_doctor_language_installed <slug>
-# Terraform/Azure CLI aren't mise-managed (design spec §12), so they're
-# checked via command -v; the 8 mise-managed tools are checked against
-# `mise ls --current`'s own tool-name column - this is what mise use
-# --global actually configures (verified live: `mise ls --current` lists
-# exactly go/python/ruby on the real test WSL2 instance after those three
-# were selected).
+declare -gA _OMAWSL_DOCTOR_CLOUD_BIN=(
+  [azure]=az [aws]=aws [gcp]=gcloud
+)
+declare -gA _OMAWSL_DOCTOR_EDITOR_BIN=(
+  [opencode]=opencode [claude]=claude [codex]=codex [antigravity]=agy [gh-copilot]=copilot
+)
+declare -gA _OMAWSL_DOCTOR_STORAGE_CONTAINER=(
+  [mysql]=omawsl-mysql [redis]=omawsl-redis [postgresql]=omawsl-postgresql
+)
+
 _omawsl_doctor_mise_current_cache=""
 _omawsl_doctor_mise_current_cached=0
+_omawsl_doctor_storage_containers_cache=""
+_omawsl_doctor_storage_containers_cached=0
+
 omawsl_doctor_language_installed() {
   local slug="$1"
   case "$slug" in
     terraform) command -v terraform &>/dev/null ;;
-    *)
-      local mise_tool
-      case "$slug" in
-        ruby) mise_tool=ruby ;; node) mise_tool=node ;; go) mise_tool=go ;;
-        php) mise_tool=php ;; python) mise_tool=python ;; elixir) mise_tool=elixir ;;
-        rust) mise_tool=rust ;; java) mise_tool=java ;;
-        *) return 1 ;;
-      esac
+    ruby|node|go|php|python|elixir|rust|java)
       if [[ "$_omawsl_doctor_mise_current_cached" -eq 0 ]]; then
         _omawsl_doctor_mise_current_cached=1
-        command -v mise &>/dev/null && _omawsl_doctor_mise_current_cache="$(mise ls --current 2>/dev/null | awk '{print $1}')"
+        if command -v mise &>/dev/null; then
+          _omawsl_doctor_mise_current_cache="$(mise ls --current 2>/dev/null | awk '{print $1}')" || true
+        fi
       fi
-      [[ -n "$_omawsl_doctor_mise_current_cache" ]] && grep -qx "$mise_tool" <<< "$_omawsl_doctor_mise_current_cache"
+      [[ -n "$_omawsl_doctor_mise_current_cache" && $'\n'"$_omawsl_doctor_mise_current_cache"$'\n' == *$'\n'"$slug"$'\n'* ]]
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+omawsl_doctor_cloud_installed() {
+  local bin="${_OMAWSL_DOCTOR_CLOUD_BIN[$1]:-}"
+  [[ -n "$bin" ]] && command -v "$bin" &>/dev/null
+}
+
+omawsl_doctor_editor_installed() {
+  case "$1" in
+    vscode) omawsl_code_reachable ;;
+    cursor) omawsl_cursor_reachable ;;
+    neovim) [[ -d "$HOME/.config/nvim" ]] ;;
+    *)
+      local bin="${_OMAWSL_DOCTOR_EDITOR_BIN[$1]:-}"
+      [[ -n "$bin" ]] && command -v "$bin" &>/dev/null
       ;;
   esac
 }
 
-# omawsl_doctor_cloud_installed <slug>
-omawsl_doctor_cloud_installed() {
-  local slug="$1"
-  case "$slug" in
-    azure) command -v az &>/dev/null ;;
-    aws) command -v aws &>/dev/null ;;
-    gcp) command -v gcloud &>/dev/null ;;
-    *) return 1 ;;
-  esac
-}
-
-# omawsl_doctor_editor_installed <slug>
-omawsl_doctor_editor_installed() {
-  local slug="$1"
-  case "$slug" in
-    vscode) omawsl_code_reachable ;;
-    cursor) omawsl_cursor_reachable ;;
-    neovim) [[ -d "$HOME/.config/nvim" ]] ;;
-    opencode) command -v opencode &>/dev/null ;;
-    claude) command -v claude &>/dev/null ;;
-    codex) command -v codex &>/dev/null ;;
-    antigravity) command -v agy &>/dev/null ;;
-    gh-copilot) command -v copilot &>/dev/null ;;
-    *) return 1 ;;
-  esac
-}
-
-# omawsl_doctor_storage_installed <slug>
-# The report loop now calls this once per registered slug rather than
-# once per selected one (see omawsl_doctor_report_category below), so the
-# `sudo docker ps -a` + `docker info` round-trip is cached across calls
-# within one doctor run instead of re-shelling out per slug - otherwise a
-# single-item selection would still probe the daemon once per *registry*
-# entry on every invocation. That also means it now runs on every doctor
-# invocation whenever docker is reachable, even for users who never
-# selected any storage item - `sudo -n` (rather than plain `sudo`) keeps
-# that from turning into a surprise interactive password prompt (or an
-# indefinite wait for one) on a report-only diagnostic; no cached sudo
-# ticket just means the storage section can't confirm anything, same as
-# docker being unreachable at all.
-_omawsl_doctor_storage_containers_cache=""
-_omawsl_doctor_storage_containers_cached=0
+# Uses `sudo -n` so a report-only diagnostic never triggers an interactive
+# password prompt, and caches `docker ps -a` once per doctor run.
 omawsl_doctor_storage_installed() {
-  local slug="$1" container
-  case "$slug" in
-    mysql) container=omawsl-mysql ;;
-    redis) container=omawsl-redis ;;
-    postgresql) container=omawsl-postgresql ;;
-    *) return 1 ;;
-  esac
+  local container="${_OMAWSL_DOCTOR_STORAGE_CONTAINER[$1]:-}"
+  [[ -n "$container" ]] || return 1
   if [[ "$_omawsl_doctor_storage_containers_cached" -eq 0 ]]; then
     _omawsl_doctor_storage_containers_cached=1
     if omawsl_docker_reachable; then
       _omawsl_doctor_storage_containers_cache="$(sudo -n docker ps -a --format '{{.Names}}' 2>/dev/null)" || true
     fi
   fi
-  [[ -n "$_omawsl_doctor_storage_containers_cache" ]] && grep -qx "$container" <<< "$_omawsl_doctor_storage_containers_cache"
+  [[ -n "$_omawsl_doctor_storage_containers_cache" && $'\n'"$_omawsl_doctor_storage_containers_cache"$'\n' == *$'\n'"$container"$'\n'* ]]
 }
 
-# omawsl_doctor_docker_proxy_pending [dir]
-# True if Engine mode is active, a proxy is present in the environment,
-# and omawsl hasn't (yet) configured the daemon for it - either the
-# choice was made before this feature existed, or the environment's
-# proxy changed since the last install.sh run. False (silent) once
-# configured, once no proxy is present, or once another file already
-# provides one - mirrors omawsl_configure_docker_proxy's own back-off
-# logic exactly, since doctor only ever reports, it never writes anything itself.
 omawsl_doctor_docker_proxy_pending() {
   local dir="${1:-${OMAWSL_DOCKER_SERVICE_D_DIR:-/etc/systemd/system/docker.service.d}}"
   [[ "$(omawsl_load_choice OMAWSL_DOCKER_MODE)" == "Docker Desktop for Windows" ]] && return 1
@@ -119,14 +87,6 @@ omawsl_doctor_docker_proxy_pending() {
   return 0
 }
 
-# omawsl_doctor_docker_proxy_stale [dir]
-# True if omawsl's own proxy drop-in exists but no proxy is currently
-# present in the environment - e.g. the machine moved off the corp
-# network since the drop-in was written. omawsl never auto-removes this:
-# a false positive (install.sh run from a shell that simply forgot to
-# export the proxy vars) would silently break a working corp setup if
-# acted on automatically, so this is report-only, same as
-# omawsl_doctor_docker_proxy_pending.
 omawsl_doctor_docker_proxy_stale() {
   local dir="${1:-${OMAWSL_DOCKER_SERVICE_D_DIR:-/etc/systemd/system/docker.service.d}}"
   [[ "$(omawsl_load_choice OMAWSL_DOCKER_MODE)" == "Docker Desktop for Windows" ]] && return 1
@@ -137,77 +97,70 @@ omawsl_doctor_docker_proxy_stale() {
   [[ -z "$http_proxy_val" && -z "$https_proxy_val" ]]
 }
 
-# omawsl_doctor_starship_missing
-# Unlike zellij (never promised universal, just always installed in
-# practice), starship is explicitly meant to be on every machine, so a
-# silently failed install (offline box, corp proxy blocking
-# GitHub) needs to surface somewhere - doctor is that somewhere.
-#
-# Deliberately its own `command -v starship` one-liner rather than
-# reusing bin/omawsl-sub/orphan-tools.sh's near-identical
-# omawsl_orphan_tool_installed starship case: that file is a much
-# heavier dependency (it sources apps-terminal.sh plus 5 app-*.sh files
-# and cloud-clis.sh just to get its own registry), and
-# tests/omawsl_doctor_test.bats sources doctor.sh in isolation
-# specifically so this file's own tests don't have to stub all of that
-# too. Matches the precedent orphan-tools.sh's own
-# omawsl_orphan_tool_installed comment already documents for the other 6
-# non-always-on tools - same tradeoff, same direction, just made from
-# doctor.sh's side of it this time.
 omawsl_doctor_starship_missing() {
   ! command -v starship &>/dev/null
 }
 
 # omawsl_doctor_vscode_build <install_dir> <commit>
-# The version of <commit>'s build folder in a VS Code install, or the
-# short commit when that folder isn't there.
+# Prints the VS Code version for <commit>, or the 10-char short commit.
 omawsl_doctor_vscode_build() {
-  local version
-  version="$(grep -o '"version": *"[^"]*"' "$1/${2:0:10}/resources/app/package.json" 2>/dev/null | head -1 | cut -d'"' -f4)"
-  echo "${version:-${2:0:10}}"
+  local pkg="$1/${2:0:10}/resources/app/package.json" line
+  if [[ -f "$pkg" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      if [[ "$line" =~ \"version\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return 0
+      fi
+    done < "$pkg"
+  fi
+  printf '%s\n' "${2:0:10}"
 }
 
 # omawsl_doctor_vscode_build_mismatch
-# Prints "<install dir>|<code . build>|<window build>" and succeeds when
-# the first `code` on PATH asks for a different VS Code build than the
-# Windows window runs (issue #35). Remote-WSL keeps one server build:
-# each `code .` then reinstalls it and drops open windows (#36), and
-# reconnecting windows swap it back. `code .`'s build is the COMMIT in
-# that bin/code, the window's is the newest CachedData/<commit> folder
-# VS Code keeps per build it has started. Only reads files - omawsl never
-# runs Windows programs (CONTRIBUTING.md). Silent when either is unknown.
+# Prints "<install_dir>|<cli_build>|<gui_build>" when `code .` and the Windows
+# VS Code GUI run different commits (reads files only; never starts Windows apps).
 omawsl_doctor_vscode_build_mismatch() {
-  local code_cli profile cli_commit gui_commit install
+  local code_cli profile cli_commit="" gui_commit="" install line
   code_cli="$(type -P code)" || return 1
   profile="$(omawsl_windows_userprofile 2>/dev/null)" || return 1
-  cli_commit="$(grep -m1 '^COMMIT=' "$code_cli" 2>/dev/null | cut -d'"' -f2)"
-  gui_commit="$(ls -t "$profile/AppData/Roaming/Code/CachedData" 2>/dev/null | grep -m1 -E '^[0-9a-f]{40}$')"
+
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^COMMIT=\"([^\"]+)\" ]]; then
+      cli_commit="${BASH_REMATCH[1]}"
+      break
+    fi
+  done < "$code_cli" 2>/dev/null
+
+  local cached_dir="$profile/AppData/Roaming/Code/CachedData" d name newest_dir=""
+  for d in "$cached_dir"/*; do
+    [[ -e "$d" ]] || continue
+    name="${d##*/}"
+    [[ "$name" =~ ^[0-9a-f]{40}$ ]] || continue
+    if [[ -z "$newest_dir" || "$d" -nt "$newest_dir" ]]; then
+      newest_dir="$d"
+      gui_commit="$name"
+    fi
+  done
+
   [[ -n "$cli_commit" && -n "$gui_commit" && "$cli_commit" != "$gui_commit" ]] || return 1
-  install="$(dirname "$(dirname "$(readlink -f "$code_cli")")")"
-  echo "$install|$(omawsl_doctor_vscode_build "$install" "$cli_commit")|$(omawsl_doctor_vscode_build "$install" "$gui_commit")"
+  local resolved
+  resolved="$(readlink -f "$code_cli")"
+  install="${resolved%/*/*}"
+  printf '%s|%s|%s\n' \
+    "$install" \
+    "$(omawsl_doctor_vscode_build "$install" "$cli_commit")" \
+    "$(omawsl_doctor_vscode_build "$install" "$gui_commit")"
 }
 
-# omawsl_doctor_report_category <category> <check_fn> <choices_key>
-# Reports every item in the category's registry that's either actually
-# installed (regardless of whether it was ever selected through omawsl's
-# own picker - e.g. pre-existing on the machine, or installed via
-# `omawsl update`'s orphan-tool apply path, which bypasses the selection
-# guard entirely, see install/terminal/app-opencode.sh) or selected but
-# still missing. Items that are neither installed nor selected stay
-# silent - matches the "additive only, nothing surprise-installs" design
-# principle (design spec §14) by not nagging about tools nobody asked
-# for. Originally this only cross-checked selected items and silently
-# skipped anything else, which meant an already-installed-but-unselected
-# tool (aws/opencode/node/gcloud in the field) never appeared at all,
-# contradicting doctor's own "checking what's installed/configured"
-# banner - see issue #4.
+# Reports every registered item that is installed (even if unselected) or
+# selected-but-missing; stays quiet about items neither selected nor installed.
 omawsl_doctor_report_category() {
   local category="$1" check_fn="$2" choices_key="$3"
   local selected; selected="$(omawsl_load_choice "$choices_key")"
-
   local slug label printed=0
+
   while IFS= read -r slug; do
-    label="$(omawsl_item_label "$slug")"
+    label="${OMAWSL_ITEM_LABEL[$slug]}"
     if "$check_fn" "$slug"; then
       echo "  [OK]      $label"
       printed=1
@@ -217,20 +170,12 @@ omawsl_doctor_report_category() {
     fi
   done < <(omawsl_item_slugs "$category")
 
-  if [[ "$printed" -eq 0 ]]; then
-    echo "  (none selected)"
-  fi
+  [[ "$printed" -eq 1 ]] || echo "  (none selected)"
 }
 
-# omawsl_doctor_report_multiplexer
-# Which multiplexer new terminals open (OMAWSL_MULTIPLEXER, zellij when
-# unset) and whether it's actually there. A chosen-but-missing Herdr isn't
-# broken - configs/bashrc falls back to zellij - but it's not what the
-# user picked, so it's PENDING. So is a ~/.bashrc line of the user's own
-# that starts zellij before omawsl's block gets the chance.
 omawsl_doctor_report_multiplexer() {
   if [[ "$(omawsl_load_choice OMAWSL_MULTIPLEXER)" == herdr ]]; then
-    local autostart_line
+    local autostart_line=""
     autostart_line="$(omawsl_bashrc_zellij_autostart_line)" || autostart_line=""
     if ! command -v herdr &>/dev/null; then
       echo "  [PENDING] Herdr - run: omawsl multiplexer herdr (new terminals open zellij until then)"
@@ -247,28 +192,33 @@ omawsl_doctor_report_multiplexer() {
   fi
 }
 
-# omawsl_doctor
-# Entry point for `bin/omawsl doctor` (design spec §14).
 omawsl_doctor() {
+  _omawsl_doctor_mise_current_cached=0
+  _omawsl_doctor_mise_current_cache=""
+  _omawsl_doctor_storage_containers_cached=0
+  _omawsl_doctor_storage_containers_cache=""
+
   echo "omawsl doctor - checking what's installed/configured:"
 
-  # A machine left on a test branch (`omawsl update --ref`) keeps
-  # following it - easy to forget, so say so up front.
   local testing
   if testing="$(omawsl_testing_branch)"; then
     echo
     echo "omawsl itself:"
     echo "  [NOTE]    Testing branch '$testing' - go back: omawsl update --ref master"
   fi
+
   echo
   echo "Languages:"
   omawsl_doctor_report_category language omawsl_doctor_language_installed OMAWSL_LANGUAGES
+
   echo
   echo "Cloud CLIs:"
   omawsl_doctor_report_category cloud omawsl_doctor_cloud_installed OMAWSL_CLOUD_CLIS
+
   echo
   echo "Editors & AI tooling:"
   omawsl_doctor_report_category editor omawsl_doctor_editor_installed OMAWSL_EDITORS
+
   local vscode_mismatch install cli_build gui_build
   if vscode_mismatch="$(omawsl_doctor_vscode_build_mismatch)"; then
     IFS='|' read -r install cli_build gui_build <<< "$vscode_mismatch"
@@ -276,14 +226,18 @@ omawsl_doctor() {
     echo "            Fix: ask IT to repair VS Code in $install so only one build is left."
     echo "            Until then: open WSL folders from VS Code (Ctrl+R, or F1 > \"WSL: Open Folder in WSL\") instead of \`code .\`."
   fi
+
   echo
   echo "Storage:"
   omawsl_doctor_report_category storage omawsl_doctor_storage_installed OMAWSL_STORAGE
+
   echo
   echo "Terminal multiplexer:"
   omawsl_doctor_report_multiplexer
 
-  if [[ "$(omawsl_load_choice OMAWSL_DOCKER_MODE)" == "Docker Desktop for Windows" ]] && ! omawsl_docker_reachable; then
+  local docker_mode
+  docker_mode="$(omawsl_load_choice OMAWSL_DOCKER_MODE)"
+  if [[ "$docker_mode" == "Docker Desktop for Windows" ]] && ! omawsl_docker_reachable; then
     echo
     echo "Docker:"
     echo "  [PENDING] Docker Desktop for Windows - see docs/windows-setup.md#docker-desktop"

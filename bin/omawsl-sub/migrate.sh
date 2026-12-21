@@ -1,82 +1,57 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OMAWSL_ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
+fi
 # shellcheck source=../../install/lib.sh
 source "$OMAWSL_ROOT_DIR/install/lib.sh"
 
-# omawsl_migrations_dir
-# Overridable via OMAWSL_MIGRATIONS_DIR for testing, same pattern as every
-# other OMAWSL_*_FILE/_DIR override in this repo (docker.sh, cloud-tools.sh).
 omawsl_migrations_dir() {
-  echo "${OMAWSL_MIGRATIONS_DIR:-$OMAWSL_ROOT_DIR/migrations}"
+  printf '%s\n' "${OMAWSL_MIGRATIONS_DIR:-$OMAWSL_ROOT_DIR/migrations}"
 }
 
-# omawsl_migration_timestamps
-# Prints every migrations/<timestamp>.sh file's timestamp, one per line,
-# sorted numerically ascending. Silent no-op if the dir doesn't exist.
 omawsl_migration_timestamps() {
-  local dir; dir="$(omawsl_migrations_dir)"
+  local dir="${OMAWSL_MIGRATIONS_DIR:-$OMAWSL_ROOT_DIR/migrations}"
   [[ -d "$dir" ]] || return 0
   local f base
   for f in "$dir"/*.sh; do
     [[ -e "$f" ]] || continue
     base="${f##*/}"
-    echo "${base%.sh}"
+    printf '%s\n' "${base%.sh}"
   done | sort -n
 }
 
-# omawsl_last_migrated_timestamp
-# Reads the persisted state's version file (design spec §8); defaults to
-# 0 if it's never been written (nothing has ever "completed" a migration
-# baseline for this user yet).
 omawsl_last_migrated_timestamp() {
-  local file; file="$(omawsl_choices_dir)/version"
+  local file="${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}/version"
   if [[ -f "$file" ]]; then
-    cat "$file"
+    local val
+    IFS= read -r val < "$file" || val=0
+    printf '%s\n' "${val:-0}"
   else
     echo 0
   fi
 }
 
-# omawsl_pending_migrations
 omawsl_pending_migrations() {
-  local last; last="$(omawsl_last_migrated_timestamp)"
-  local ts
-  omawsl_migration_timestamps | while IFS= read -r ts; do
-    if [[ "$ts" -gt "$last" ]]; then
-      echo "$ts"
-    fi
-  done
+  local last ts
+  last="$(omawsl_last_migrated_timestamp)"
+  while IFS= read -r ts; do
+    [[ -n "$ts" ]] || continue
+    (( ts > last )) && printf '%s\n' "$ts"
+  done < <(omawsl_migration_timestamps)
 }
 
-# omawsl_migrate
-# Entry point for `bin/omawsl migrate` (design spec §14): runs every
-# migration newer than the recorded state, updating state after EACH one
-# individually (not just at the end) so a mid-run failure doesn't lose
-# progress already made on a re-run. Afterward, if the repo's own current
-# version is newer than what's recorded (e.g. a release bumped `version`
-# with zero actual migrations), bumps state to match - otherwise a later
-# `migrate` run would see nothing pending but state would never reflect
-# "fully up to date."
-#
-# A migration script failing (e.g. migrations/1786305600.sh's network
-# call to fetch starship, on an offline machine or behind a proxy that
-# blocks GitHub) stops the loop - later pending migrations may depend on
-# an earlier one having actually succeeded, so silently skipping ahead
-# isn't safe - but does NOT propagate that failure to the caller as a
-# hard error: bin/omawsl-sub/update.sh's own omawsl_update calls this
-# before omawsl_orphan_tools_update, and a failed migration has nothing
-# to do with whether those unrelated tool updates (lazydocker, zellij,
-# ...) can still run. The failed migration's timestamp is deliberately
-# left unrecorded (the `echo "$ts" > version` line is only reached on
-# success), so it's retried automatically on the very next 'omawsl
-# migrate'/'omawsl update' run - no separate recovery path needed here.
+# Runs every migration newer than recorded state, persisting progress after each
+# one. A failing migration stops further migrations (to preserve ordering) and
+# stays unrecorded so the next run retries it, while returning 0 so callers like
+# `omawsl update` still reach unrelated tool updates.
 omawsl_migrate() {
-  local pending; pending="$(omawsl_pending_migrations)"
-  local dir; dir="$(omawsl_migrations_dir)"
-  local state_dir; state_dir="$(omawsl_choices_dir)"
+  local pending dir state_dir
+  pending="$(omawsl_pending_migrations)"
+  dir="$(omawsl_migrations_dir)"
+  state_dir="$(omawsl_choices_dir)"
 
   if [[ -z "$pending" ]]; then
     echo "omawsl: no pending migrations - up to date."
@@ -84,9 +59,10 @@ omawsl_migrate() {
     mkdir -p "$state_dir"
     local ts
     while IFS= read -r ts; do
+      [[ -n "$ts" ]] || continue
       echo "omawsl: running migration $ts..."
       if bash "$dir/$ts.sh"; then
-        echo "$ts" > "$state_dir/version"
+        printf '%s\n' "$ts" > "$state_dir/version"
       else
         echo "omawsl: warning - migration $ts failed and will be retried on the next 'omawsl migrate'/'omawsl update' run." >&2
         return 0
@@ -96,11 +72,12 @@ omawsl_migrate() {
   fi
 
   local version_file="${OMAWSL_VERSION_FILE:-$OMAWSL_ROOT_DIR/version}"
-  local repo_version; repo_version="$(cat "$version_file")"
-  local current; current="$(omawsl_last_migrated_timestamp)"
-  if [[ "$repo_version" -gt "$current" ]]; then
+  local repo_version current
+  IFS= read -r repo_version < "$version_file"
+  current="$(omawsl_last_migrated_timestamp)"
+  if (( repo_version > current )); then
     mkdir -p "$state_dir"
-    echo "$repo_version" > "$state_dir/version"
+    printf '%s\n' "$repo_version" > "$state_dir/version"
   fi
 }
 
