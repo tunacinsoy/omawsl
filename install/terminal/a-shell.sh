@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OMAWSL_REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
+fi
 # shellcheck source=../lib.sh
-source "$OMAWSL_REPO_ROOT/install/lib.sh"
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
 
-# omawsl_install_shell_config
-# Corp-safe config editing policy: omawsl owns configs/bashrc/configs/inputrc outright in the repo checkout
-# (freely updated by `omawsl update`'s git pull, no copy step needed) and
-# adds at most one guarded source line to ~/.bashrc - never overwrites it,
-# never touches ~/.inputrc at all.
+# Appends at most one guarded source line to ~/.bashrc; never overwrites
+# ~/.bashrc or touches ~/.inputrc (docs/config-safety.md).
 omawsl_install_shell_config() {
-  omawsl_ensure_bashrc_source_line "$HOME/.bashrc" "$OMAWSL_REPO_ROOT/configs/bashrc"
+  omawsl_ensure_bashrc_source_line "$HOME/.bashrc" "$OMAWSL_ROOT_DIR/configs/bashrc"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

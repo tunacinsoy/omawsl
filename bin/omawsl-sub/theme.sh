@@ -35,12 +35,9 @@ omawsl_theme_names() {
 
 # Drains omawsl_theme_names into a variable before checking (no grep, no SIGPIPE).
 omawsl_theme_is_valid() {
-  local target="$1" names name
+  local target="$1" names
   names="$(omawsl_theme_names)"
-  while IFS= read -r name; do
-    [[ "$name" == "$target" ]] && return 0
-  done <<< "$names"
-  return 1
+  omawsl_lines_has "$names" "$target"
 }
 
 # Pure-bash Title Case ("rose-pine" -> "Rose Pine").
@@ -123,11 +120,16 @@ omawsl_theme_apply() {
 omawsl_theme_command() {
   local input="${1:-}" name
   if [[ -z "$input" ]]; then
-    local -a labels=()
-    local n
-    while IFS= read -r n; do
-      labels+=("$(omawsl_theme_display_name "$n")")
-    done < <(omawsl_theme_names)
+    local -a labels=() words=()
+    local n w out
+    for n in "${OMAWSL_THEMES[@]}"; do
+      out=""
+      IFS='-' read -ra words <<< "$n"
+      for w in "${words[@]}"; do
+        out+="${out:+ }${w^}"
+      done
+      labels+=("$out")
+    done
 
     local choice
     choice="$(gum choose --header "Choose your theme" <<< "$(printf '%s\n' "${labels[@]}")")" || choice=""

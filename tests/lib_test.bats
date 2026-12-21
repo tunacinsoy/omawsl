@@ -271,3 +271,67 @@ NPM_OUTPUT
   [ "$status" -ne 0 ]
   [ ! -f "$HOME/.local/bin/tree-sitter" ]
 }
+
+@test "omawsl_lines_has matches whole lines only" {
+  local text=$'omawsl-mysql\nomawsl-redis'
+  run omawsl_lines_has "$text" "omawsl-redis"
+  [ "$status" -eq 0 ]
+  run omawsl_lines_has "$text" "omawsl-red"
+  [ "$status" -eq 1 ]
+  run omawsl_lines_has "" "omawsl-redis"
+  [ "$status" -eq 1 ]
+}
+
+@test "omawsl_join_csv joins items with commas and handles empty input" {
+  [ "$(omawsl_join_csv "Go" "Ruby on Rails" "Rust")" = "Go,Ruby on Rails,Rust" ]
+  [ "$(omawsl_join_csv)" = "" ]
+}
+
+@test "omawsl_load_choices loads all persisted keys in one pass" {
+  export OMAWSL_STATE_DIR="$BATS_TEST_TMPDIR/state"
+  omawsl_save_choices \
+    OMAWSL_LANGUAGES "Go,Rust" \
+    OMAWSL_USER_NAME 'O"Brien \test'
+  omawsl_load_choices
+  [ "${OMAWSL_CHOICES[OMAWSL_LANGUAGES]}" = "Go,Rust" ]
+  [ "${OMAWSL_CHOICES[OMAWSL_USER_NAME]}" = 'O"Brien \test' ]
+}
+
+@test "omawsl_apt_update_once caches updates per session until omawsl_apt_update_force" {
+  stub_command sudo
+  _OMAWSL_APT_UPDATED=0
+  omawsl_apt_update_once
+  omawsl_apt_update_once
+  [ "$(grep -c 'sudo apt-get update -qq' "$STUB_LOG")" -eq 1 ]
+  omawsl_apt_update_force
+  [ "$(grep -c 'sudo apt-get update -qq' "$STUB_LOG")" -eq 2 ]
+}
+
+@test "omawsl_github_latest_tag: falls back to anonymous when the token is rejected" {
+  export GH_TOKEN="rejected-token"
+  curl() {
+    echo "curl $*" >> "$STUB_LOG"
+    [[ "$*" == *Authorization* ]] && return 22
+    echo '{"tag_name":"v0.44.3"}'
+  }
+  export -f curl
+
+  run omawsl_github_latest_tag jesseduffield/lazygit
+  [ "$status" -eq 0 ]
+  [ "$output" = "0.44.3" ]
+  [ "$(grep -c '^curl ' "$STUB_LOG")" -eq 2 ]
+}
+
+@test "omawsl_github_latest_tag: a valid token needs only one request" {
+  export GH_TOKEN="good-token"
+  curl() {
+    echo "curl $*" >> "$STUB_LOG"
+    [[ "$*" == *"Bearer good-token"* ]] || return 22
+    echo '{"tag_name":"v1.2.3"}'
+  }
+  export -f curl
+
+  run omawsl_github_latest_tag owner/repo
+  [ "$output" = "1.2.3" ]
+  [ "$(grep -c '^curl ' "$STUB_LOG")" -eq 1 ]
+}

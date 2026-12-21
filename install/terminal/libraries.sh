@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
+fi
+# shellcheck source=../lib.sh
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
+
 omawsl_install_libraries() {
-  sudo apt-get update -qq
+  omawsl_apt_update_once
   sudo apt-get install -y \
     build-essential pkg-config autoconf bison clang rustc pipx \
     libssl-dev libreadline-dev zlib1g-dev libyaml-dev libncurses5-dev \

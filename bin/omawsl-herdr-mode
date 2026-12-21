@@ -8,13 +8,14 @@ set -uo pipefail
 
 herdr() { command "${HERDR_BIN_PATH:-herdr}" "$@"; }
 
-pane="" tab="" ws=""
+pane="" tab="" ws="" dirty=0
 refresh() {
   read -r pane tab ws < <(herdr pane list |
     jq -r 'first(.result.panes[] | select(.focused) | "\(.pane_id) \(.tab_id) \(.workspace_id)") // empty')
   pane="${pane:-${HERDR_ACTIVE_PANE_ID:-}}"
   tab="${tab:-${HERDR_ACTIVE_TAB_ID:-}}"
   ws="${ws:-${HERDR_ACTIVE_WORKSPACE_ID:-}}"
+  dirty=0
 }
 
 # Raw socket call for pane.focus by id (the CLI only accepts a direction).
@@ -170,11 +171,11 @@ mode_pane() {
   draw PANE "←↓↑→/hjkl focus │ n new │ d down │ r right │ x close │ f fullscreen │ c note │ Tab next │ t m o modes"
   read_key || { mode=""; return; }
   case $key in
-    h | LEFT)  herdr pane focus --pane "$pane" --direction left >/dev/null ;;
-    j | DOWN)  herdr pane focus --pane "$pane" --direction down >/dev/null ;;
-    k | UP)    herdr pane focus --pane "$pane" --direction up >/dev/null ;;
-    l | RIGHT) herdr pane focus --pane "$pane" --direction right >/dev/null ;;
-    $'\t') local t; t="$(pane_offset 1)"; [[ -n $t ]] && focus_pane_id "$t" ;;
+    h | LEFT)  herdr pane focus --pane "$pane" --direction left >/dev/null;  dirty=1 ;;
+    j | DOWN)  herdr pane focus --pane "$pane" --direction down >/dev/null;  dirty=1 ;;
+    k | UP)    herdr pane focus --pane "$pane" --direction up >/dev/null;    dirty=1 ;;
+    l | RIGHT) herdr pane focus --pane "$pane" --direction right >/dev/null; dirty=1 ;;
+    $'\t') local t; t="$(pane_offset 1)"; [[ -n $t ]] && { focus_pane_id "$t"; dirty=1; } ;;
     n) new_pane; mode="" ;;
     d) herdr pane split --pane "$pane" --direction down --focus >/dev/null; mode="" ;;
     r) herdr pane split --pane "$pane" --direction right --focus >/dev/null; mode="" ;;
@@ -242,12 +243,12 @@ mode_move() {
   draw MOVE "←↓↑→/hjkl move pane │ n/Tab next │ p previous │ t r o modes"
   read_key || { mode=""; return; }
   case $key in
-    h | LEFT)  swap_dir left ;;
-    j | DOWN)  swap_dir down ;;
-    k | UP)    swap_dir up ;;
-    l | RIGHT) swap_dir right ;;
-    n | $'\t') swap_offset 1 ;;
-    p) swap_offset -1 ;;
+    h | LEFT)  swap_dir left;  dirty=1 ;;
+    j | DOWN)  swap_dir down;  dirty=1 ;;
+    k | UP)    swap_dir up;    dirty=1 ;;
+    l | RIGHT) swap_dir right; dirty=1 ;;
+    n | $'\t') swap_offset 1;  dirty=1 ;;
+    p)         swap_offset -1; dirty=1 ;;
     t) mode=tab ;; r) mode=resize ;; o) mode=session ;;
     $'\x11') quit_session; mode="" ;;
     m | ESC | ENTER | $'\a') mode="" ;;
@@ -284,7 +285,7 @@ case ${1:-} in
     mode=$1
     while [[ -n $mode ]]; do
       "mode_$mode"
-      if [[ -n $mode ]]; then refresh; fi
+      if [[ -n $mode && $dirty -eq 1 ]]; then refresh; fi
     done
     ;;
   *)

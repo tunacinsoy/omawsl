@@ -1,19 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/.." && pwd)"; unset _d
+fi
 # shellcheck source=../install/lib.sh
-source "$SCRIPT_DIR/../install/lib.sh"
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
 # shellcheck source=../install/terminal/app-herdr.sh
-source "$SCRIPT_DIR/../install/terminal/app-herdr.sh"
+source "$OMAWSL_ROOT_DIR/install/terminal/app-herdr.sh"
 
-# omawsl_uninstall_herdr
-# Inverse of install/terminal/app-herdr.sh. Herdr's installer places the
-# binary at $HOME/.local/bin/herdr; its config, sessions and sockets live
-# under $HOME/.config/herdr - removing both is a complete uninstall
-# (Herdr has no self-uninstall command). Refuses to run inside a Herdr
-# pane: stopping Herdr's server would end the very session this runs in.
-# If Herdr was the chosen multiplexer, new terminals go back to zellij.
+# Refuses to run inside an active Herdr pane (stopping the server would end the
+# session). Stops Herdr, removes its binary/hooks/config, and reverts to zellij.
 omawsl_uninstall_herdr() {
   if [[ -n "${HERDR_ENV:-}" ]]; then
     echo "omawsl: you're inside Herdr right now - uninstalling would end this session. Run 'omawsl multiplexer zellij', open a new terminal, and uninstall from there." >&2
@@ -23,8 +21,6 @@ omawsl_uninstall_herdr() {
     herdr server stop >/dev/null 2>&1 || true
   fi
   rm -f "$HOME/.local/bin/herdr"
-  # `omawsl notifications`' Claude Code and Copilot CLI hooks - the user's
-  # own hooks stay.
   omawsl_claude_hooks_remove
   omawsl_copilot_hooks_remove
   rm -rf "$HOME/.config/herdr"

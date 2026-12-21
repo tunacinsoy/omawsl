@@ -139,3 +139,25 @@ setup() {
   run omawsl_load_choice OMAWSL_HERDR_NOTIFICATIONS
   [ "$output" = "" ]
 }
+
+@test "cancelling a multi-select picker stops the run and saves nothing for it" {
+  gum_stub_respond "Personal / unrestricted"
+  gum_stub_respond "Docker Engine only, inside WSL (recommended)"
+  # Esc / Ctrl-C in `gum choose` prints nothing and exits non-zero.
+  gum() {
+    echo "gum $*" >> "$STUB_LOG"
+    local n; n="$(cat "$GUM_RESPONSE_DIR/.call")"
+    echo $((n + 1)) > "$GUM_RESPONSE_DIR/.call"
+    [[ "$*" == *--no-limit* ]] && return 130
+    cat "$GUM_RESPONSE_DIR/response-$n" 2>/dev/null || true
+  }
+  export -f gum
+
+  run bash -c 'set -euo pipefail
+    source "$1/install/lib.sh"; source "$1/install/first-run-choices.sh"
+    omawsl_first_run_choices; echo REACHED' _ "$REPO_ROOT"
+  [ "$status" -ne 0 ]
+  [[ "$output" != *REACHED* ]]
+  run omawsl_load_choice OMAWSL_EDITORS
+  [ "$output" = "" ]
+}

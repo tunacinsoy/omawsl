@@ -1,22 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/.." && pwd)"; unset _d
+fi
 # shellcheck source=../install/lib.sh
-source "$SCRIPT_DIR/../install/lib.sh"
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
 
-# omawsl_uninstall_codex_cli
-# Inverse of install/terminal/app-codex-cli.sh: uninstalls the npm global
-# package via the same private mise-managed Node runtime it was installed
-# with, then removes the $HOME/.local/bin/codex wrapper. No-ops the npm
-# step (but still removes the wrapper) if mise isn't reachable, since a
-# leftover wrapper pointing at a now-broken `mise exec` call is worse than
-# nothing.
 omawsl_uninstall_codex_cli() {
-  if command -v mise &>/dev/null; then
-    mise exec node@lts -- npm uninstall -g @openai/codex || true
-  fi
-  rm -f "$HOME/.local/bin/codex"
+  omawsl_uninstall_npm_cli_wrapper @openai/codex codex
   echo "omawsl: Codex CLI removed."
 }
 

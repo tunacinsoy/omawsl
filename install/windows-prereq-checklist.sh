@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/.." && pwd)"; unset _d
+fi
 # shellcheck source=lib.sh
-source "$SCRIPT_DIR/lib.sh"
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
 
-# omawsl_windows_checklist_items
-# Prints zero or more lines, each describing one pending Windows-side
-# prerequisite relevant to what was actually selected. Phase 4 adds VS
-# Code and Cursor - shown only if that editor was chosen and its CLI
-# isn't already reachable (design spec §6, §10). Later phases extend this
-# function further rather than restructuring it.
+# Prints pending Windows-side prerequisites for what was selected.
 omawsl_windows_checklist_items() {
   if [[ "${OMAWSL_DOCKER_MODE:-}" == "Docker Desktop for Windows" ]] && ! omawsl_docker_reachable; then
     echo "  - Docker Desktop - docs/windows-setup.md#docker-desktop (install it, enable WSL integration for this distro, verify 'docker' is reachable)"
@@ -28,21 +26,20 @@ omawsl_windows_checklist_items() {
 omawsl_windows_prereq_checklist() {
   local items
   items="$(omawsl_windows_checklist_items)"
+  [[ -n "$items" ]] || return 0
 
-  if [[ -z "$items" ]]; then
-    return 0
-  fi
+  cat <<EOF
+Before continuing, here's what the Windows side needs for what you picked:
 
-  echo "Before continuing, here's what the Windows side needs for what you picked:"
-  echo
-  echo "$items"
-  echo
-  echo "We RECOMMEND stopping here: go complete the steps above on the Windows side first,"
-  echo "then run this script again. Nothing below strictly requires it - the WSL install will"
-  echo "still run fine either way, safely skipping/deferring anything Windows-side that isn't"
-  echo "ready yet rather than failing - but doing it in this order avoids extra back-and-forth"
-  echo "later, and you won't have to remember to come back to it."
-  echo
+$items
+
+We RECOMMEND stopping here: go complete the steps above on the Windows side first,
+then run this script again. Nothing below strictly requires it - the WSL install will
+still run fine either way, safely skipping/deferring anything Windows-side that isn't
+ready yet rather than failing - but doing it in this order avoids extra back-and-forth
+later, and you won't have to remember to come back to it.
+
+EOF
 
   local reply=""
   read -r -p "Continue installing the WSL side now anyway? [y/N] " reply || true

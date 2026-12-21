@@ -1,78 +1,78 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
+fi
 # shellcheck source=../lib.sh
-source "$SCRIPT_DIR/../lib.sh"
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
+# shellcheck source=../../bin/omawsl-sub/items.sh
+source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/items.sh"
+
+_omawsl_storage_containers_cache=""
+_omawsl_storage_containers_cached=0
 
 # omawsl_ensure_container <name> <docker run args...>
-# Idempotent: does nothing if a container by this name already exists
-# (running or stopped) - `docker run` itself is not safe to re-run blindly,
-# since it errors out on a name collision rather than no-op (design spec
-# §7: "container creation is guarded by a name-existence check").
-#
-# Invoked via `sudo docker` rather than bare `docker`: this script runs in
-# the same shell session as docker.sh's `sudo usermod -aG docker "$USER"`
-# (terminal/*.sh scripts are sourced, not sub-shelled, into one continuous
-# process - design spec §8), and Linux only picks up a new supplementary
-# group membership on the next login, not retroactively for an
-# already-running session. A bare `docker` call here would fail with
-# "permission denied while trying to connect to the docker API" even
-# though the daemon is running fine - `sudo docker` sidesteps that entirely
-# (and reuses the sudo timestamp cache docker.sh's own sudo calls just set).
+# Idempotent: skips creation when <name> already exists. Uses `sudo docker`
+# because `usermod -aG docker` from docker.sh does not take effect until the
+# next login session.
 omawsl_ensure_container() {
   local name="$1"; shift
-  # A string, not a pipe - see omawsl_theme_is_valid in bin/omawsl-sub/theme.sh.
-  if grep -qx "$name" <<< "$(sudo docker ps -a --format '{{.Names}}')"; then
-    return 0
+  local containers
+  if [[ "$_omawsl_storage_containers_cached" -eq 1 ]]; then
+    containers="$_omawsl_storage_containers_cache"
+  else
+    containers="$(sudo docker ps -a --format '{{.Names}}')"
   fi
+
+  omawsl_lines_has "$containers" "$name" && return 0
   sudo docker run -d --name "$name" --restart unless-stopped "$@"
+  if [[ "$_omawsl_storage_containers_cached" -eq 1 ]]; then
+    _omawsl_storage_containers_cache+="${_omawsl_storage_containers_cache:+$'\n'}$name"
+  fi
 }
 
-# omawsl_install_storage
-# Creates one Docker container per selection in OMAWSL_STORAGE. Nothing is
-# pre-selected by default and selecting nothing is a valid, expected state
-# (design spec §6, §12) - each branch below no-ops cleanly if its option
-# wasn't picked, rather than assuming at least one was. Passwords below are
-# a fixed local-dev-only default, not a secret - these containers are only
-# reachable from localhost via WSL2's automatic port-forwarding.
+# Creates one local-dev Docker container per selection in OMAWSL_STORAGE,
+# querying existing containers once per batch instead of once per container.
 omawsl_install_storage() {
   local storage="${OMAWSL_STORAGE:-}"
+  [[ -n "$storage" ]] || return 0
 
-  # If storage was selected but `docker` isn't reachable yet (e.g. Docker
-  # Desktop was picked and deferred by docker.sh's own detect-and-defer
-  # check - design spec §6, §9), skip container creation cleanly instead of
-  # letting `docker ps`/`docker run` fail and abort the whole install under
-  # `set -e`. omawsl_docker_reachable is the same check Docker Desktop's own
-  # deferral uses, so this follows that identical pattern.
-  if [[ -n "$storage" ]] && ! omawsl_docker_reachable; then
+  if ! omawsl_docker_reachable; then
     echo "omawsl: skipping storage containers - 'docker' isn't reachable yet."
     echo "Finish Docker setup (see the checklist above), then re-run install.sh."
     return 0
   fi
 
+  _omawsl_storage_containers_cache="$(sudo docker ps -a --format '{{.Names}}')"
+  _omawsl_storage_containers_cached=1
+
   if omawsl_list_has "$storage" "MySQL"; then
-    omawsl_ensure_container omawsl-mysql \
+    omawsl_ensure_container "${OMAWSL_STORAGE_CONTAINER[mysql]}" \
       -p 3306:3306 \
       -e MYSQL_ROOT_PASSWORD=password \
-      -v omawsl-mysql-data:/var/lib/mysql \
+      -v "${OMAWSL_STORAGE_VOLUME[mysql]}:/var/lib/mysql" \
       mysql:8
   fi
 
   if omawsl_list_has "$storage" "Redis"; then
-    omawsl_ensure_container omawsl-redis \
+    omawsl_ensure_container "${OMAWSL_STORAGE_CONTAINER[redis]}" \
       -p 6379:6379 \
-      -v omawsl-redis-data:/data \
+      -v "${OMAWSL_STORAGE_VOLUME[redis]}:/data" \
       redis:7
   fi
 
   if omawsl_list_has "$storage" "PostgreSQL"; then
-    omawsl_ensure_container omawsl-postgresql \
+    omawsl_ensure_container "${OMAWSL_STORAGE_CONTAINER[postgresql]}" \
       -p 5432:5432 \
       -e POSTGRES_PASSWORD=password \
-      -v omawsl-postgresql-data:/var/lib/postgresql/data \
+      -v "${OMAWSL_STORAGE_VOLUME[postgresql]}:/var/lib/postgresql/data" \
       postgres:16
   fi
+
+  _omawsl_storage_containers_cached=0
+  _omawsl_storage_containers_cache=""
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

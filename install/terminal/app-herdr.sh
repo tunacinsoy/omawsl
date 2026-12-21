@@ -1,32 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
+fi
 # shellcheck source=../lib.sh
-source "$SCRIPT_DIR/../lib.sh"
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
 
-# Resolved once, at source time: bin/omawsl-sub/theme.sh and
-# multiplexer.sh source this file too, and every omawsl script reassigns
-# SCRIPT_DIR at its own top - by the time a function below runs, SCRIPT_DIR
-# may point somewhere else entirely.
-OMAWSL_HERDR_REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+OMAWSL_CLAUDE_HOOK_MARK="bin/omawsl-claude-notify"
 
-# omawsl_herdr_install_steps
-# The actual install command, no guard - same split rationale as
-# omawsl_claude_cli_install_steps. Herdr (herdrdev/herdr, issue #10) ships
-# its own POSIX-sh installer, which verifies the binary's SHA-256 against
-# herdr.dev's release manifest and places it at $HOME/.local/bin/herdr
-# (already on PATH) - no npm/mise involved.
+# Unguarded install/update step reused by `omawsl update` (orphan-tools.sh).
 omawsl_herdr_install_steps() {
   curl -fsSL https://herdr.dev/install.sh | sh
 }
 
-# omawsl_herdr_theme_name <omawsl_theme_folder>
-# Herdr's built-in theme for each omawsl theme. Rose Pine is the light
-# Dawn variant everywhere else in omawsl (see themes/rose-pine/vscode.sh),
-# so it maps to Herdr's rose-pine-dawn. Themes with no Herdr built-in use
-# "terminal", which follows the outer terminal's palette - and omawsl
-# theme already syncs Windows Terminal's color scheme.
+# Maps an omawsl theme slug to Herdr's built-in theme (or "terminal" to inherit
+# the Windows Terminal palette synced by `omawsl theme`).
 omawsl_herdr_theme_name() {
   case "$1" in
     catppuccin|dracula|gruvbox|kanagawa|nord|one-dark|solarized|tokyo-night) echo "$1" ;;
@@ -35,83 +25,118 @@ omawsl_herdr_theme_name() {
   esac
 }
 
-# omawsl_herdr_apply_theme <omawsl_theme_folder>
-# Rewrites only the [theme] `name = "..."` line of Herdr's config - the
-# rest of the file is the user's (docs/config-safety.md) - and no-ops when
-# there's no config or no such line (a user's own config that sets no
-# theme stays that way). A running Herdr server picks the change up via
-# reload-config; when none is running that fails harmlessly.
+# Rewrites only the [theme] `name = "..."` line in Herdr's config and reloads
+# a running server if present.
 omawsl_herdr_apply_theme() {
-  local config_file="$HOME/.config/herdr/config.toml"
+  local config_file="$HOME/.config/herdr/config.toml" line found=0
   [[ -f "$config_file" ]] || return 0
-  grep -qE '^name = "' "$config_file" || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == 'name = "'* ]]; then
+      found=1
+      break
+    fi
+  done < "$config_file"
+  [[ "$found" -eq 1 ]] || return 0
+
   local herdr_theme
   herdr_theme="$(omawsl_herdr_theme_name "$1")"
-  sed -i -E "s/^name = \".*\"/name = \"$herdr_theme\"/" "$config_file"
+  omawsl_sed_replace "$config_file" "s/^name = \".*\"/name = \"$herdr_theme\"/"
   if command -v herdr &>/dev/null; then
     herdr server reload-config >/dev/null 2>&1 || true
   fi
 }
 
-# omawsl_toml_set <file> <table> <key> <value>
-# Sets one `key = value` line inside `[table]`, leaving every other line of
-# the file alone: replaces the key's line if the table has one, adds it at
-# the end of the table if not, and appends the whole table at the end of
-# the file if it isn't there at all. <value> is written verbatim, so
-# strings need their own quotes. Only understands standard `[table]`
-# headers, not dotted keys or inline tables - fine for the two Herdr
-# settings omawsl owns.
+# omawsl_toml_set <file> <table1> <key1> <val1> [<table2> <key2> <val2> ...]
+# Sets one or more `key = value` lines inside standard `[table]` sections in a
+# single awk pass, preserving all other lines. Appends missing keys at the end
+# of their table and missing tables at EOF. Values are written verbatim.
 omawsl_toml_set() {
-  local file="$1" table="$2" key="$3" value="$4"
+  local file="$1"; shift
+  (($# >= 3 && $# % 3 == 0)) || return 1
+
+  local spec=""
+  while (($# >= 3)); do
+    spec+="${1}"$'\x1f'"${2}"$'\x1f'"${3}"$'\n'
+    shift 3
+  done
+
   local tmp
   tmp="$(mktemp)"
-  awk -v header="[$table]" -v key="$key" -v line="$key = $value" '
-    function emit() { print line; done = 1 }
-    $0 == header { in_table = 1; seen = 1; print; next }
-    in_table && /^[[:space:]]*\[/ { if (!done) emit(); in_table = 0 }
-    in_table && $0 ~ "^[[:space:]]*" key "[[:space:]]*=" { if (!done) emit(); next }
+  awk -v spec="$spec" '
+    BEGIN {
+      n = split(spec, recs, "\n")
+      count = 0
+      for (i = 1; i <= n; i++) {
+        if (recs[i] == "") continue
+        split(recs[i], f, "\x1f")
+        count++
+        tbl[count] = "[" f[1] "]"
+        key[count] = f[2]
+        out[count] = f[2] " = " f[3]
+      }
+      cur = ""
+    }
+    function flush_table(    i) {
+      if (cur == "") return
+      for (i = 1; i <= count; i++) {
+        if (tbl[i] == cur && !done[i]) { print out[i]; done[i] = 1 }
+      }
+    }
+    /^[[:space:]]*\[/ {
+      flush_table()
+      cur = ""
+      for (i = 1; i <= count; i++) {
+        if ($0 == tbl[i]) { cur = tbl[i]; seen[i] = 1 }
+      }
+      print
+      next
+    }
+    cur != "" {
+      matched = 0
+      for (i = 1; i <= count; i++) {
+        if (tbl[i] == cur && $0 ~ "^[[:space:]]*" key[i] "[[:space:]]*=") {
+          if (!done[i]) { print out[i]; done[i] = 1 }
+          matched = 1
+          break
+        }
+      }
+      if (matched) next
+    }
     { print }
     END {
-      if (in_table && !done) emit()
-      if (!seen) { print ""; print header; emit() }
+      flush_table()
+      for (i = 1; i <= count; i++) {
+        if (!seen[i]) {
+          if (!appended[tbl[i]]) {
+            print ""
+            print tbl[i]
+            appended[tbl[i]] = 1
+          }
+          print out[i]
+        }
+      }
     }
   ' "$file" > "$tmp"
   cat "$tmp" > "$file"
   rm -f "$tmp"
 }
 
-# omawsl_herdr_apply_notifications
-# Turns Herdr's own alerts off - `[ui.sound] enabled = false` and
-# `[ui.toast] delivery = "off"`, the only two Herdr settings `omawsl
-# notifications` touches - and reloads a running Herdr, same shape as
-# omawsl_herdr_apply_theme. Herdr calls every Claude turn end "done", even
-# while background work still runs, so the alerts come from
-# bin/omawsl-claude-notify instead, whatever the choice. No-op without a
-# Herdr config.
+# Disables Herdr's built-in alerts (omawsl-claude-notify/omawsl-copilot-notify
+# handle agent notifications instead) and reloads a running server if present.
 omawsl_herdr_apply_notifications() {
   local config_file="$HOME/.config/herdr/config.toml"
   [[ -f "$config_file" ]] || return 0
-  omawsl_toml_set "$config_file" ui.sound enabled false
-  omawsl_toml_set "$config_file" ui.toast delivery '"off"'
+  omawsl_toml_set "$config_file" \
+    ui.sound enabled false \
+    ui.toast delivery '"off"'
   if command -v herdr &>/dev/null; then
     herdr server reload-config >/dev/null 2>&1 || true
   fi
 }
 
-# Marks omawsl's own entries in ~/.claude/settings.json.
-OMAWSL_CLAUDE_HOOK_MARK="bin/omawsl-claude-notify"
-
-# omawsl_claude_hooks_install
-# Points Claude Code's Stop, Notification and PreToolUse(AskUserQuestion)
-# hooks at bin/omawsl-claude-notify, which raises the alerts behind
-# `omawsl notifications`. settings.json has no drop-in directory, so this
-# is the smallest content-checked addition (docs/config-safety.md): one
-# entry per event, added only if that event has none of ours yet, nothing
-# else changed - except that entries pointing at another omawsl checkout
-# (moved, or a dev worktree) are repointed at this one. No ~/.claude yet
-# means Claude Code never ran, and no jq means no safe edit - both only
-# say so, since Herdr's own alerts are off either way. Invalid JSON is
-# never rewritten, only reported.
+# Adds omawsl's Stop, Notification, and PreToolUse(AskUserQuestion) hooks to
+# ~/.claude/settings.json without clobbering user hooks, repointing stale paths
+# from moved checkouts or dev worktrees.
 omawsl_claude_hooks_install() {
   local dir="$HOME/.claude"
   local file="$dir/settings.json"
@@ -128,9 +153,10 @@ omawsl_claude_hooks_install() {
     echo "omawsl: $file isn't valid JSON - leaving it alone, so Claude Code won't notify you. Fix it, then run: omawsl notifications" >&2
     return 0
   fi
+  local root="${OMAWSL_HERDR_REPO_ROOT:-$OMAWSL_ROOT_DIR}"
   local tmp
   tmp="$(mktemp)"
-  jq --arg cmd "\"$OMAWSL_HERDR_REPO_ROOT/bin/omawsl-claude-notify\"" --arg mark "$OMAWSL_CLAUDE_HOOK_MARK" '
+  jq --arg cmd "\"$root/bin/omawsl-claude-notify\"" --arg mark "$OMAWSL_CLAUDE_HOOK_MARK" '
     def add($event; $matcher; $arg):
       if any(.hooks[$event][]?.hooks[]?; (.command // "") | contains($mark)) then .
       else .hooks[$event] += [
@@ -155,16 +181,21 @@ omawsl_claude_hooks_install() {
   rm -f "$tmp"
 }
 
-# omawsl_claude_hooks_remove
-# Takes out exactly the entries omawsl_claude_hooks_install added, plus
-# any matcher group or event left empty by that. A file without them (or
-# that isn't valid JSON) is left byte-for-byte alone.
+# Removes only omawsl's hook entries from ~/.claude/settings.json, leaving
+# untouched files byte-for-byte identical.
 omawsl_claude_hooks_remove() {
-  local file="$HOME/.claude/settings.json"
+  local file="$HOME/.claude/settings.json" line found=0
   [[ -f "$file" ]] || return 0
-  grep -qF "$OMAWSL_CLAUDE_HOOK_MARK" "$file" || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == *"$OMAWSL_CLAUDE_HOOK_MARK"* ]]; then
+      found=1
+      break
+    fi
+  done < "$file"
+  [[ "$found" -eq 1 ]] || return 0
   command -v jq &>/dev/null || return 0
   jq -e 'type == "object"' "$file" >/dev/null 2>&1 || return 0
+
   local tmp
   tmp="$(mktemp)"
   jq --arg mark "$OMAWSL_CLAUDE_HOOK_MARK" '
@@ -184,27 +215,19 @@ omawsl_claude_hooks_remove() {
   rm -f "$tmp"
 }
 
-# omawsl_copilot_hooks_file
-# Where omawsl's GitHub Copilot CLI hooks live: Copilot loads every *.json
-# in its hooks directory ($COPILOT_HOME/hooks, else ~/.copilot/hooks).
 omawsl_copilot_hooks_file() {
-  echo "${COPILOT_HOME:-$HOME/.copilot}/hooks/omawsl.json"
+  printf '%s\n' "${COPILOT_HOME:-$HOME/.copilot}/hooks/omawsl.json"
 }
 
-# omawsl_copilot_hooks_install
-# Points Copilot CLI's agentStop and notification hooks at
-# bin/omawsl-copilot-notify. The file is omawsl's own, so it's written
-# whole every time - a moved checkout is repointed for free, and re-runs
-# never duplicate anything. Only when Copilot is installed or chosen, so a
-# machine without it gets no ~/.copilot.
 omawsl_copilot_hooks_install() {
   command -v copilot &>/dev/null ||
     omawsl_list_has "$(omawsl_load_choice OMAWSL_EDITORS)" "GitHub Copilot CLI" ||
     return 0
+  local root="${OMAWSL_HERDR_REPO_ROOT:-$OMAWSL_ROOT_DIR}"
   local file cmd
   file="$(omawsl_copilot_hooks_file)"
-  cmd="\\\"$OMAWSL_HERDR_REPO_ROOT/bin/omawsl-copilot-notify\\\""
-  mkdir -p "$(dirname "$file")"
+  cmd="\\\"$root/bin/omawsl-copilot-notify\\\""
+  mkdir -p "${file%/*}"
   cat > "$file" <<EOF
 {
   "version": 1,
@@ -216,21 +239,12 @@ omawsl_copilot_hooks_install() {
 EOF
 }
 
-# omawsl_copilot_hooks_remove
-# Deletes omawsl's hooks file; Copilot's other hook files stay.
 omawsl_copilot_hooks_remove() {
   rm -f "$(omawsl_copilot_hooks_file)"
 }
 
-# omawsl_herdr_setup_notifications <sound|off>
-# Everything one notifications choice needs. Sound: paplay
-# (pulseaudio-utils) and Ubuntu's own sounds (sound-theme-freedesktop),
-# played through WSLg's PulseAudio server - nothing on the Windows side.
-# Sound also gets the Claude Code and Copilot CLI hooks that play them;
-# off removes those. Herdr's own alerts are always switched off. Fails
-# only when a package can't be installed, so callers can keep the previous
-# choice. Missing WSLg only warns - the choice still applies once it's
-# there.
+# Configures paplay/freedesktop sounds (via WSLg PulseAudio, Linux-only) and
+# agent hooks for `sound` or removes hooks for `off`.
 omawsl_herdr_setup_notifications() {
   local slug="$1"
   if [[ "$slug" == sound ]]; then
@@ -263,35 +277,31 @@ omawsl_herdr_setup_notifications() {
   omawsl_herdr_apply_notifications
 }
 
-# omawsl_zellij_current_theme
-# The omawsl theme currently applied, read back from zellij's config -
-# `omawsl theme` rewrites its `theme "..."` line on every run, so it's the
-# one place that always reflects the last theme picked. Empty when zellij
-# has no config.
+# Reads the currently applied omawsl theme from zellij's config in pure bash.
 omawsl_zellij_current_theme() {
-  sed -nE 's/^theme "(.*)"/\1/p' "$HOME/.config/zellij/config.kdl" 2>/dev/null | head -n1
+  local config_file="$HOME/.config/zellij/config.kdl" line
+  [[ -f "$config_file" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^theme\ \"([^\"]*)\" ]]; then
+      printf '%s\n' "${BASH_REMATCH[1]}"
+      return 0
+    fi
+  done < "$config_file"
 }
 
-# omawsl_install_herdr_config
-# Deploys configs/herdr.toml (zellij.kdl's keymap, ported) to Herdr's
-# real config location, with @OMAWSL_ROOT@ replaced by this checkout's
-# path. Copy-if-absent like omawsl_install_zellij_config - a user's own
-# Herdr config is never touched. A freshly deployed config then adopts
-# whatever omawsl theme is already applied, so switching to Herdr months
-# after picking a theme doesn't revert Herdr's chrome to tokyo-night. Same
-# for a notifications choice saved before Herdr's config existed (the
-# first-run question) - a setup failure there only warns, it never stops
-# the install.
+# Copy-if-absent deployment of configs/herdr.toml, adopting the active omawsl
+# theme and any pre-selected notifications choice.
 omawsl_install_herdr_config() {
+  local root="${OMAWSL_HERDR_REPO_ROOT:-$OMAWSL_ROOT_DIR}"
   local config_file="$HOME/.config/herdr/config.toml"
   [[ -f "$config_file" ]] && return 0
-  mkdir -p "$(dirname "$config_file")"
-  sed "s#@OMAWSL_ROOT@#$OMAWSL_HERDR_REPO_ROOT#g" "$OMAWSL_HERDR_REPO_ROOT/configs/herdr.toml" > "$config_file"
+  mkdir -p "${config_file%/*}"
+  sed "s#@OMAWSL_ROOT@#$root#g" "$root/configs/herdr.toml" > "$config_file"
+
   local theme
   theme="$(omawsl_zellij_current_theme)"
-  if [[ -n "$theme" ]]; then
-    omawsl_herdr_apply_theme "$theme"
-  fi
+  [[ -n "$theme" ]] && omawsl_herdr_apply_theme "$theme"
+
   local notifications
   notifications="$(omawsl_load_choice OMAWSL_HERDR_NOTIFICATIONS)"
   if [[ -n "$notifications" ]]; then
@@ -300,22 +310,13 @@ omawsl_install_herdr_config() {
   fi
 }
 
-# omawsl_herdr_handoff_if_stale
-# After `omawsl update` replaces Herdr's binary, a running server is still
-# the old version, running from a file that no longer exists - anything it
-# starts from its own path fails, and on 2026-10-16 it also read every Alt
-# chord as Ctrl+Alt until it was restarted. Hands the live panes over to a
-# fresh server from the new binary, the way `herdr server live-handoff`
-# is meant to be used after an update (--import-exe, because the old
-# server's own path is gone). No server, or one already current: nothing
-# to do. A failed handoff only prints the command to finish it by hand -
-# the update itself still worked.
+# Hands a running stale Herdr server over to the newly installed binary.
 omawsl_herdr_handoff_if_stale() {
   command -v herdr &>/dev/null || return 0
   command -v jq &>/dev/null || return 0
   local bin new
   bin="$(command -v herdr)"
-  new="$(herdr --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)"
+  new="$(omawsl_extract_semver "$(herdr --version 2>/dev/null || true)")"
   [[ -n "$new" ]] || return 0
   herdr status server --json 2>/dev/null |
     jq -e --arg v "$new" '.running == true and (.version != $v or .server_binary_stale == true)' >/dev/null 2>&1 ||
@@ -329,11 +330,6 @@ omawsl_herdr_handoff_if_stale() {
   fi
 }
 
-# omawsl_herdr_ensure_installed
-# Succeeds once herdr is on PATH, downloading it first if needed. Judged
-# by the binary actually being there afterwards, not by the installer's
-# exit status - a corporate network blocking herdr.dev is the expected
-# failure, and it must never take a whole install.sh run down with it.
 omawsl_herdr_ensure_installed() {
   command -v herdr &>/dev/null && return 0
   omawsl_herdr_install_steps || true
@@ -341,13 +337,6 @@ omawsl_herdr_ensure_installed() {
   command -v herdr &>/dev/null
 }
 
-# omawsl_install_herdr
-# Only when Herdr is the chosen multiplexer (OMAWSL_MULTIPLEXER, set by
-# install/first-run-choices.sh or `omawsl multiplexer herdr`). Idempotent:
-# the download is skipped when herdr is already on PATH, the config deploy
-# is copy-if-absent. If Herdr can't be installed, the choice goes back to
-# zellij (with a warning) rather than staying on a Herdr that bashrc would
-# silently skip.
 omawsl_install_herdr() {
   [[ "${OMAWSL_MULTIPLEXER:-}" == herdr ]] || return 0
   if ! omawsl_herdr_ensure_installed; then
