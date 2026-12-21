@@ -229,16 +229,28 @@ omawsl_github_token() {
   fi
 }
 
+# omawsl_github_api_get <api-path>
+# GETs https://api.github.com/<api-path> and prints the body. Sends a token
+# when one is available, but falls back to an anonymous request if the
+# authenticated one fails: a token for a GitHub Enterprise host or an expired
+# `gh` login gets 401 here, and must not do worse than no token at all.
+omawsl_github_api_get() {
+  local url="https://api.github.com/$1" token="" body=""
+  token="$(omawsl_github_token)"
+  if [[ -n "$token" ]] \
+    && body="$(curl -fsSL -H "Authorization: Bearer $token" "$url" 2>/dev/null)"; then
+    printf '%s\n' "$body"
+    return 0
+  fi
+  curl -fsSL "$url" 2>/dev/null
+}
+
 # omawsl_github_latest_tag <owner/repo>
 # Fetches the latest GitHub release tag (leading 'v' stripped). Uses optional
 # auth and parses JSON via jq (or pure-bash fallback before jq is installed).
 omawsl_github_latest_tag() {
-  local repo="$1" token="" body="" tag=""
-  local -a auth_args=()
-  token="$(omawsl_github_token)"
-  [[ -n "$token" ]] && auth_args=(-H "Authorization: Bearer $token")
-
-  body="$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" "${auth_args[@]}" 2>/dev/null)" || return 0
+  local repo="$1" body="" tag=""
+  body="$(omawsl_github_api_get "repos/$repo/releases/latest")" || return 0
   if command -v jq &>/dev/null; then
     tag="$(jq -r '.tag_name // empty' <<< "$body" 2>/dev/null)" || tag=""
   elif [[ "$body" =~ \"tag_name\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]]; then

@@ -306,3 +306,32 @@ NPM_OUTPUT
   omawsl_apt_update_force
   [ "$(grep -c 'sudo apt-get update -qq' "$STUB_LOG")" -eq 2 ]
 }
+
+@test "omawsl_github_latest_tag: falls back to anonymous when the token is rejected" {
+  export GH_TOKEN="rejected-token"
+  curl() {
+    echo "curl $*" >> "$STUB_LOG"
+    [[ "$*" == *Authorization* ]] && return 22
+    echo '{"tag_name":"v0.44.3"}'
+  }
+  export -f curl
+
+  run omawsl_github_latest_tag jesseduffield/lazygit
+  [ "$status" -eq 0 ]
+  [ "$output" = "0.44.3" ]
+  [ "$(grep -c '^curl ' "$STUB_LOG")" -eq 2 ]
+}
+
+@test "omawsl_github_latest_tag: a valid token needs only one request" {
+  export GH_TOKEN="good-token"
+  curl() {
+    echo "curl $*" >> "$STUB_LOG"
+    [[ "$*" == *"Bearer good-token"* ]] || return 22
+    echo '{"tag_name":"v1.2.3"}'
+  }
+  export -f curl
+
+  run omawsl_github_latest_tag owner/repo
+  [ "$output" = "1.2.3" ]
+  [ "$(grep -c '^curl ' "$STUB_LOG")" -eq 1 ]
+}

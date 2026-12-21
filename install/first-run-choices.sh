@@ -16,11 +16,13 @@ omawsl_prompt_single() {
 }
 
 # Multi-select with nothing pre-checked; joins lines into CSV in pure bash.
+# A cancelled picker (Esc / Ctrl-C) returns gum's non-zero status so the
+# caller's `set -e` stops install.sh instead of saving an empty choice.
 omawsl_prompt_multi() {
   local header="$1"; shift
   local out line
   local -a picked=()
-  out="$(gum choose --no-limit --header "$header" "$@")" || out=""
+  out="$(gum choose --no-limit --header "$header" "$@")" || return $?
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -n "$line" ]] && picked+=("$line")
   done <<< "$out"

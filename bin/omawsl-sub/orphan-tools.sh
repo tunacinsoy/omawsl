@@ -125,13 +125,8 @@ omawsl_orphan_latest_from_github() {
 }
 
 omawsl_orphan_latest_from_github_tags() {
-  local repo="$1" token=""
-  local -a auth_args=()
-  token="$(omawsl_github_token)"
-  [[ -n "$token" ]] && auth_args=(-H "Authorization: Bearer $token")
-
-  local tags
-  tags="$(curl -fsSL "https://api.github.com/repos/$repo/tags" "${auth_args[@]}" 2>/dev/null \
+  local repo="$1" tags
+  tags="$(omawsl_github_api_get "repos/$repo/tags" \
     | jq -r '.[].name // empty | select(test("^v?[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("v")' 2>/dev/null)" || tags=""
   [[ -n "$tags" ]] || return 0
   sort -V <<< "$tags" | tail -n1
