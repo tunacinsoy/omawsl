@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/.." && pwd)"; unset _d
+fi
 # shellcheck source=../install/lib.sh
-source "$SCRIPT_DIR/../install/lib.sh"
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
 
-# omawsl_uninstall_cursor [settings_file]
-# Inverse of install/terminal/app-cursor.sh. No extension-uninstall step -
-# app-cursor.sh never installed one either (design spec §10: Cursor's own
-# marketplace commonly blocks Microsoft-published extensions).
 omawsl_uninstall_cursor() {
   local settings_file="${1:-$HOME/.cursor-server/data/Machine/settings.json}"
   rm -f "$settings_file"

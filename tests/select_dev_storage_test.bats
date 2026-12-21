@@ -46,6 +46,7 @@ setup() {
   [[ "$(stub_calls)" == *"omawsl-mysql"* ]]
   [[ "$(stub_calls)" == *"omawsl-redis"* ]]
   [[ "$(stub_calls)" == *"omawsl-postgresql"* ]]
+  [ "$(grep -c 'sudo docker ps -a' "$STUB_LOG")" -eq 1 ]
 }
 
 @test "selecting nothing creates no containers" {

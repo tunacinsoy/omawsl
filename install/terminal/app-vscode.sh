@@ -1,42 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# Namespaced, not bare $SCRIPT_DIR: set-vscode-theme.sh (sourced below)
-# sets its own bare (non-local) $SCRIPT_DIR from its own ${BASH_SOURCE[0]}
-# when sourced, clobbering this file's copy (confirmed live - it silently
-# pointed at .../themes afterward, which broke
-# omawsl_install_vscode_settings's relative path below and made it fail
-# its `cp` under this file's `set -e`). Captured into its own name before
-# any sourcing happens, so this stays correct regardless of what else
-# gets sourced after it - unlike re-deriving $SCRIPT_DIR post-source,
-# which only works as long as this stays the *last* source in the file.
-OMAWSL_APP_VSCODE_DIR="$SCRIPT_DIR"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
+fi
 # shellcheck source=../lib.sh
-source "$SCRIPT_DIR/../lib.sh"
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
 # shellcheck source=../../themes/set-vscode-theme.sh
-source "$SCRIPT_DIR/../../themes/set-vscode-theme.sh"
+source "$OMAWSL_ROOT_DIR/themes/set-vscode-theme.sh"
 
-# omawsl_install_vscode_settings [settings_file]
-# Deploys configs/vscode.json to VS Code Remote-WSL's machine-level
-# settings file. This directory doesn't exist until VS Code has connected
-# to this WSL distro via Remote-WSL at least once - creating it ahead of
-# time means the settings apply automatically the first time it does
-# (design spec §10: "inert until VS Code exists ... pick up automatically
-# once it does"), regardless of whether `code` is reachable right now.
+# Deploys configs/vscode.json to VS Code Remote-WSL's machine settings (inert
+# until VS Code connects via Remote-WSL).
 omawsl_install_vscode_settings() {
   local settings_file="${1:-$HOME/.vscode-server/data/Machine/settings.json}"
-  mkdir -p "$(dirname "$settings_file")"
-  cp "$OMAWSL_APP_VSCODE_DIR/../../configs/vscode.json" "$settings_file"
+  mkdir -p "${settings_file%/*}"
+  cp "$OMAWSL_ROOT_DIR/configs/vscode.json" "$settings_file"
 }
 
-# omawsl_vscode_has_wsl_extension
-# Whether the Windows profile's VS Code has the WSL extension
-# (ms-vscode-remote.remote-wsl), found by looking in its extensions
-# folder - omawsl never runs the Windows `code` CLI (CONTRIBUTING.md).
-# Without the extension, `code .` opens the folder over \\wsl$ instead of
-# connecting to WSL. Answers yes when the profile can't be found: there's
-# nothing to look at, so no reason to nag.
+# Checks Windows VS Code's extensions folder for ms-vscode-remote.remote-wsl
+# without running any Windows binary (CONTRIBUTING.md). Returns 0 when the
+# Windows profile cannot be resolved so we don't print a false nag.
 omawsl_vscode_has_wsl_extension() {
   local profile ext
   profile="$(omawsl_windows_userprofile)" || return 0
@@ -46,18 +30,8 @@ omawsl_vscode_has_wsl_extension() {
   return 1
 }
 
-# omawsl_install_vscode
-# VS Code is a Windows-side GUI app omawsl never auto-installs (design
-# spec §2, §10), and omawsl never runs its Windows `code` CLI either, so
-# the WSL extension is the user's to add in VS Code. Detect-and-defer:
-# the settings file above always gets deployed (inert until VS Code
-# exists); if VS Code or its WSL extension is missing, it says what to do
-# and points at docs/windows-setup.md. No-ops entirely if VS Code wasn't
-# selected.
 omawsl_install_vscode() {
-  if ! omawsl_list_has "${OMAWSL_EDITORS:-}" "VS Code"; then
-    return 0
-  fi
+  omawsl_list_has "${OMAWSL_EDITORS:-}" "VS Code" || return 0
 
   omawsl_install_vscode_settings
 

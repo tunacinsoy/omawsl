@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/.." && pwd)"; unset _d
+fi
 # shellcheck source=lib.sh
-source "$SCRIPT_DIR/lib.sh"
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
 
 # omawsl_check_version [os_release_file] [arch] [kernel]
-# All three arguments default to the real system values and are only ever
-# overridden in tests, so this is fully unit-testable without needing to run
-# inside an actual WSL2 Ubuntu instance for the failure branches.
+# Verifies Ubuntu >= 24.04 on a supported architecture under WSL2. Arguments
+# default to live host values and can be overridden in unit tests.
 omawsl_check_version() {
   local os_release_file="${1:-/etc/os-release}"
   local arch="${2:-$(uname -m)}"
@@ -19,17 +21,17 @@ omawsl_check_version() {
     return 1
   fi
 
-  local ID="" VERSION_ID=""
-  # shellcheck disable=SC1090
-  source "$os_release_file"
+  local id version_id
+  id="$(omawsl_os_release_field ID "$os_release_file" || true)"
+  version_id="$(omawsl_os_release_field VERSION_ID "$os_release_file" || true)"
 
-  if [[ "$ID" != "ubuntu" ]]; then
-    echo "omawsl: detected OS '$ID', but omawsl only supports Ubuntu." >&2
+  if [[ "$id" != "ubuntu" ]]; then
+    echo "omawsl: detected OS '$id', but omawsl only supports Ubuntu." >&2
     return 1
   fi
 
-  if ! omawsl_version_ge "$VERSION_ID" "24.04"; then
-    echo "omawsl: Ubuntu $VERSION_ID detected, but omawsl requires Ubuntu 24.04 or later." >&2
+  if ! omawsl_version_ge "$version_id" "24.04"; then
+    echo "omawsl: Ubuntu $version_id detected, but omawsl requires Ubuntu 24.04 or later." >&2
     return 1
   fi
 

@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
+fi
 # shellcheck source=../lib.sh
-source "$SCRIPT_DIR/../lib.sh"
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
 
 omawsl_default_full_name() {
-  getent passwd "$(whoami)" 2>/dev/null | cut -d: -f5 | cut -d, -f1
+  local entry gecos
+  entry="$(getent passwd "${USER:-$(id -un)}" 2>/dev/null || true)"
+  [[ -n "$entry" ]] || return 0
+  IFS=':' read -r _ _ _ _ gecos _ <<< "$entry"
+  printf '%s\n' "${gecos%%,*}"
 }
 
-# omawsl_identification
-# Always prompts for full name and email at first run (not conditional on
-# whether git config is already set) - matching Omakub's real
-# install/identification.sh behavior, pre-filled from getent passwd and any
-# existing git config as defaults.
+# Always prompts for git identity at first run, pre-filled from passwd/git config.
 omawsl_identification() {
   local default_name default_email
   default_name="$(omawsl_default_full_name)"
@@ -27,8 +30,9 @@ omawsl_identification() {
   git config --global user.name "$OMAWSL_USER_NAME"
   git config --global user.email "$OMAWSL_USER_EMAIL"
 
-  omawsl_save_choice OMAWSL_USER_NAME "$OMAWSL_USER_NAME"
-  omawsl_save_choice OMAWSL_USER_EMAIL "$OMAWSL_USER_EMAIL"
+  omawsl_save_choices \
+    OMAWSL_USER_NAME "$OMAWSL_USER_NAME" \
+    OMAWSL_USER_EMAIL "$OMAWSL_USER_EMAIL"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then

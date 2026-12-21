@@ -1,38 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
+fi
 # shellcheck source=../lib.sh
-source "$SCRIPT_DIR/../lib.sh"
+source "$OMAWSL_ROOT_DIR/install/lib.sh"
 
-# omawsl_codex_cli_install_steps
-# The actual install + wrapper-write commands, no guard - called both by
-# omawsl_install_codex_cli below (guarded) and by bin/omawsl update's
-# orphan-tool apply phase (guard bypassed). Re-running this always
-# re-installs the npm package at whatever version @openai/codex currently
-# resolves to and rewrites the wrapper unconditionally (cheap, and keeps
-# it in sync if this file's own wrapper contents ever change).
+# Unguarded install/update step reused by `omawsl update` (orphan-tools.sh).
 omawsl_codex_cli_install_steps() {
   omawsl_install_npm_cli_wrapper @openai/codex codex
 }
 
-# omawsl_install_codex_cli
-# OpenAI Codex CLI - purely WSL-side, no Windows dependency (design spec
-# §10). Its only distribution channel is npm (@openai/codex), so this
-# uses a private mise-managed Node runtime to install it (`mise exec
-# node@lts`), rather than depending on whether the user separately picked
-# Node.js in the language picker - that picker is about the user's own
-# project runtime, not an implementation detail of an unrelated tool
-# (design spec §10). Idempotent via a command -v guard.
 omawsl_install_codex_cli() {
-  if ! omawsl_list_has "${OMAWSL_EDITORS:-}" "Codex CLI"; then
-    return 0
-  fi
-
-  if command -v codex &>/dev/null; then
-    return 0
-  fi
-
+  omawsl_list_has "${OMAWSL_EDITORS:-}" "Codex CLI" || return 0
+  command -v codex &>/dev/null && return 0
   omawsl_codex_cli_install_steps
 }
 
