@@ -11,9 +11,17 @@ source "$OMAWSL_ROOT_DIR/install/lib.sh"
 source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/migrate.sh"
 
 # Pulls latest omawsl (optionally switching branches via --ref), runs pending
-# migrations, and offers updates for orphan tools. Lazy-loads orphan-tools.sh
-# only after pull + migrate succeed.
+# migrations, and offers updates for orphan tools. After the pull it re-execs
+# the freshly pulled bin/omawsl for the remaining steps: this process still
+# has the pre-pull lib.sh loaded (and lib.sh's load guard stops a re-source),
+# so newly pulled scripts sourced from here could call helpers it lacks.
 omawsl_update() {
+  if [[ -n "${OMAWSL_UPDATE_AFTER_PULL:-}" ]]; then
+    unset OMAWSL_UPDATE_AFTER_PULL
+    omawsl_update_after_pull "${OMAWSL_HOME:-$HOME/.local/share/omawsl}"
+    return
+  fi
+
   local ref=""
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -63,6 +71,17 @@ omawsl_update() {
     echo "omawsl: 'git pull' failed - check your network connection and try again." >&2
     return 1
   fi
+
+  if [[ -x "$home_dir/bin/omawsl" ]]; then
+    OMAWSL_UPDATE_AFTER_PULL=1 exec "$home_dir/bin/omawsl" update
+  fi
+  omawsl_update_after_pull "$home_dir"
+}
+
+# omawsl_update_after_pull <home_dir>
+# The post-pull steps: migrations, orphan-tool updates, reminders.
+omawsl_update_after_pull() {
+  local home_dir="$1"
 
   if ! omawsl_migrate; then
     echo "omawsl: warning - migrate step failed; continuing with orphan-tool updates." >&2

@@ -533,3 +533,15 @@ setup() {
   [ "$status" -eq 0 ]
   [ "$(stub_calls)" = $'herdr-updated\nherdr-handoff' ]
 }
+
+@test "sourcing orphan-tools.sh after an older lib.sh/items.sh reloads both" {
+  # Mirrors `omawsl update` started on older code: its lib.sh and items.sh
+  # are loaded (guards set) but lack the helpers this version calls.
+  run bash -c '
+    _OMAWSL_LIB_LOADED=1 _OMAWSL_ITEMS_LOADED=1
+    source "$1/bin/omawsl-sub/orphan-tools.sh"
+    declare -F omawsl_github_token omawsl_github_api_get >/dev/null || exit 1
+    [[ -n "${OMAWSL_ITEM_BIN[*]:-}" ]] || exit 2
+  ' _ "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+}

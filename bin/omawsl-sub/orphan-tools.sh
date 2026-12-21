@@ -5,6 +5,12 @@ if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
   _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
   OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
 fi
+# An `omawsl update` started on older code sources this file right after
+# pulling, with the older lib.sh/items.sh already loaded; their load guards
+# would keep them, and the helpers below would be missing. Reload both then.
+if ! declare -F omawsl_github_api_get >/dev/null; then
+  unset _OMAWSL_LIB_LOADED _OMAWSL_ITEMS_LOADED
+fi
 # shellcheck source=../../install/lib.sh
 source "$OMAWSL_ROOT_DIR/install/lib.sh"
 # shellcheck source=items.sh

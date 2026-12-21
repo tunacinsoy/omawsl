@@ -212,3 +212,39 @@ _install_with_feature_branch() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"couldn't fetch 'feat/not-pushed'"* ]]
 }
+
+@test "after pulling, omawsl update hands the remaining steps to the pulled bin/omawsl" {
+  _install_with_feature_branch
+  # The feature branch ships a bin/omawsl that records how it was started.
+  git -C "$SEED" checkout -q feat/xyz
+  mkdir -p "$SEED/bin"
+  cat > "$SEED/bin/omawsl" <<'SH'
+#!/usr/bin/env bash
+echo "pulled-omawsl $* after_pull=${OMAWSL_UPDATE_AFTER_PULL:-}" >> "$STUB_LOG"
+SH
+  chmod +x "$SEED/bin/omawsl"
+  git -C "$SEED" add bin/omawsl
+  git -C "$SEED" commit -q -m "ship bin/omawsl"
+  git -C "$SEED" push -q origin feat/xyz
+  git -C "$SEED" checkout -q master
+
+  run omawsl_update --ref feat/xyz
+  [ "$status" -eq 0 ]
+  [[ "$(stub_calls)" == *"pulled-omawsl update after_pull=1"* ]]
+  # The old process must not run the post-pull steps itself.
+  [[ "$(stub_calls)" != *"migrate-called"* ]]
+}
+
+@test "OMAWSL_UPDATE_AFTER_PULL runs only the post-pull steps, without touching git" {
+  export OMAWSL_HOME="$BATS_TEST_TMPDIR/not-a-repo"
+  mkdir -p "$OMAWSL_HOME"
+  omawsl_migrate() { echo "migrate-called" >> "$STUB_LOG"; }
+  omawsl_orphan_tools_update() { echo "orphan-tools-update-called" >> "$STUB_LOG"; }
+  export -f omawsl_migrate omawsl_orphan_tools_update
+
+  OMAWSL_UPDATE_AFTER_PULL=1 run omawsl_update
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"no checkout found"* ]]
+  [[ "$(stub_calls)" == *"migrate-called"* ]]
+  [[ "$(stub_calls)" == *"orphan-tools-update-called"* ]]
+}
