@@ -150,3 +150,11 @@ stub_hide_command() {
   done
   export PATH="$shadow_dir"
 }
+
+# run_strict <file> <fn> [args...]
+# bats `run` turns `set -e` off, so a helper that returns non-zero by
+# accident goes unnoticed; production (`bin/omawsl`) would stop there.
+# This sources <file> and calls <fn> under `set -euo pipefail` instead.
+run_strict() {
+  run bash -euo pipefail -c 'source "$1"; shift; "$@"' _ "$@"
+}

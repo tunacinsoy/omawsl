@@ -49,3 +49,27 @@ load 'helpers/stubs'
   stub_hide_command docker
   [[ "$PATH" == "$BATS_TEST_TMPDIR"/* ]]
 }
+
+@test "run_strict stops where production would, at a helper that returns non-zero by accident" {
+  local file="$BATS_TEST_TMPDIR/fn.sh"
+  cat > "$file" <<'FN'
+helper() { local a; while read -r a; do [[ $a == x ]] && :; done <<< $'x\ny'; }
+cmd() { helper; echo shown; }
+FN
+  # Plain `run` has set -e off: cmd carries on past helper and passes.
+  source "$file"
+  run cmd
+  [ "$status" -eq 0 ]
+  [ "$output" = shown ]
+  run_strict "$file" cmd
+  [ "$status" -ne 0 ]
+  [[ "$output" != *shown* ]]
+}
+
+@test "run_strict passes arguments through and returns the function's output" {
+  local file="$BATS_TEST_TMPDIR/fn.sh"
+  printf '%s\n' 'g() { echo "$1-$2"; }' > "$file"
+  run_strict "$file" g a b
+  [ "$status" -eq 0 ]
+  [ "$output" = a-b ]
+}
