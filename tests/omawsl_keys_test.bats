@@ -121,3 +121,18 @@ herdr_to_doc() {
   grep -q "omawsl keys" "$REPO_ROOT/README.md"
   grep -q "docs/keys.md\|omawsl keys" "$REPO_ROOT/docs/herdr.md"
 }
+
+@test "omawsl keys with no section works through the real CLI under set -e" {
+  # `run omawsl_keys_command` turns set -e off; the real CLI runs with it on.
+  gum_stub_respond "lazygit"
+  run bash "$REPO_ROOT/bin/omawsl" keys
+  [ "$status" -eq 0 ]
+  [[ "$(stub_calls)" == *"gum choose"* ]]
+  [[ "$output" == *"lazygit"* ]]
+}
+
+@test "an unknown section lists the sections through the real CLI" {
+  run bash "$REPO_ROOT/bin/omawsl" keys no-such-section
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unknown section"*"lazygit"* ]]
+}

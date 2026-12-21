@@ -23,6 +23,9 @@ _omawsl_keys_sections() {
   while IFS= read -r line; do
     [[ "$line" == "## "* ]] && _dest+=("${line#\#\# }")
   done < "$doc"
+  # The loop's status is its last `[[ ]]`, false for a non-heading last line;
+  # without this, callers under `set -e` exit silently.
+  return 0
 }
 
 omawsl_keys_command() {
