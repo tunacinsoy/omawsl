@@ -1,36 +1,27 @@
 #!/usr/bin/env bash
-# Claude Code hook behind `omawsl notifications`: a sound when a Claude
-# Code session inside Herdr is done or needs you.
+# Claude Code hook behind `omawsl notifications`: plays a sound when a Claude
+# Code session inside Herdr finishes with no active background work or needs
+# user input. Always exits 0 so a hook never interrupts Claude Code.
 #
-# Why not Herdr's own alerts: Herdr reads "done" off the screen, so every
-# turn that ends to wait - for a background subagent, shell, monitor or
-# scheduled wakeup - counts as finished (herdrdev/herdr#5004, an open bug,
-# and #1217, idle by design). Claude's Stop hook says whether anything is
-# still running, so this alerts only when nothing is. If Herdr ever gets
-# this right, go back to its alerts: have omawsl_herdr_setup_notifications
-# call omawsl_claude_hooks_remove and omawsl_copilot_hooks_remove, and stop
-# forcing Herdr's alerts off.
-#
-#   omawsl-claude-notify stop|notify|ask   (hook JSON on stdin)
-#
-# Installed into ~/.claude/settings.json by omawsl_claude_hooks_install.
-# Reads the saved choice on every run, so `omawsl notifications` only has
-# to add or remove the hooks. Always exits 0 - a hook must never get in
-# Claude's way. The sound: bin/omawsl-agent-alert.sh.
+# Usage: omawsl-claude-notify stop|notify|ask   (hook JSON on stdin)
 set -uo pipefail
 
 event="${1:-}"
-ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+[[ "$event" == stop || "$event" == notify || "$event" == ask ]] || exit 0
+
+_script="${BASH_SOURCE[0]}"
+[[ -L "$_script" ]] && _script="$(readlink -f "$_script")"
+ROOT="$(cd "${_script%/*}/.." && pwd)"
+unset _script
+
 # shellcheck source=omawsl-agent-alert.sh
 source "$ROOT/bin/omawsl-agent-alert.sh"
 omawsl_agent_alert_start
 
-# pending_tool - name of the newest tool call in the transcript that has
-# no result yet (what a permission prompt is about). Empty when unknown.
+# Prints the newest unresolved tool_use name from the transcript tail.
 pending_tool() {
-  local transcript
-  transcript="$(field .transcript_path)"
-  [[ -f "$transcript" ]] || return 0
+  local transcript="$1"
+  [[ -n "$transcript" && -f "$transcript" ]] || return 0
   tail -n 400 "$transcript" | jq -Rrn '
     [inputs | fromjson? | .message.content? | arrays | .[] | objects] as $blocks
     | [$blocks[] | select(.type == "tool_result") | .tool_use_id] as $done
@@ -40,32 +31,43 @@ pending_tool() {
 
 case "$event" in
   stop)
-    # A subagent finishing, or the main agent pausing while background
-    # work runs, is not the user's turn yet. Artifact watches don't count:
-    # Claude Code arms one per published artifact and re-arms them on
-    # resume, so they'd silence every alert for the rest of the session.
-    [[ -z "$(field .agent_id)" ]] || exit 0
-    running="$(jq -r '
-      ((.background_tasks // [])
-        | map(select((.type == "monitor" and ((.description // "") | startswith("live updates for artifact"))) | not))
-        | length)
-      + ((.session_crons // []) | length)' <<< "$input" 2>/dev/null)"
-    [[ "$running" == 0 ]] || exit 0
-    kind=done
+    # Single jq pass: validate object, ignore subagent stops, and ignore stops
+    # with active background tasks (except persistent artifact watches) or crons.
+    jq -e '
+      type == "object"
+      and ((.agent_id // "") == "")
+      and (
+        ((.background_tasks // [])
+          | map(select((.type == "monitor" and ((.description // "") | startswith("live updates for artifact"))) | not))
+          | length)
+        + ((.session_crons // []) | length)
+      ) == 0
+    ' <<< "$input" >/dev/null 2>&1 || exit 0
+    kind="done"
     ;;
   notify)
-    case "$(field .notification_type)" in
+    # Single jq pass: validate object and extract notification fields.
+    # \x1f, not a tab: tab is IFS whitespace, so an empty field between two
+    # tabs would collapse and shift the later fields left.
+    IFS=$'\x1f' read -r ntype transcript msg < <(jq -r '
+      if type != "object" then halt_error(1) else
+        [(.notification_type // ""), (.transcript_path // ""), (.message // "")]
+        | map(gsub("[\u001f\r\n]"; " ")) | join("\u001f")
+      end
+    ' <<< "$input" 2>/dev/null) || exit 0
+    case "$ntype" in
       permission_prompt|agent_needs_input|worker_permission_prompt|elicitation_dialog|elicitation_url_dialog) ;;
       *) exit 0 ;;
     esac
-    # An open question also sends a plain "Claude needs your permission"
-    # prompt a few seconds later - the ask hook already announced it.
-    [[ "$(field .message)" != *AskUserQuestion* ]] || exit 0
-    [[ "$(pending_tool)" != AskUserQuestion ]] || exit 0
-    kind=request
+    # Suppress duplicate permission prompt when AskUserQuestion is already pending.
+    [[ "$msg" != *AskUserQuestion* ]] || exit 0
+    [[ "$(pending_tool "$transcript")" != AskUserQuestion ]] || exit 0
+    kind="request"
     ;;
-  ask) kind=request ;;
-  *) exit 0 ;;
+  ask)
+    jq -e 'type == "object"' <<< "$input" >/dev/null 2>&1 || exit 0
+    kind="request"
+    ;;
 esac
 
 omawsl_agent_alert "$kind"

@@ -1,12 +1,34 @@
 #!/usr/bin/env bash
-# Shared helpers sourced by install.sh and every install/terminal/*.sh script.
-# Kept dependency-free (pure bash) since these run before anything else has
-# been installed.
+# Core shared library for omawsl.
+# Pure bash where possible (runs before apt/tooling is installed, and sourced
+# on hot CLI paths). Include-guarded so repeated sourcing across modules is a no-op.
+
+[[ -n "${_OMAWSL_LIB_LOADED:-}" ]] && return 0
+_OMAWSL_LIB_LOADED=1
+
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _omawsl_lib_dir="${BASH_SOURCE[0]%/*}"
+  [[ "$_omawsl_lib_dir" == "${BASH_SOURCE[0]}" ]] && _omawsl_lib_dir="."
+  OMAWSL_ROOT_DIR="$(cd "$_omawsl_lib_dir/.." && pwd)"
+  unset _omawsl_lib_dir
+fi
+
+# ---------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------
+
+OMAWSL_MULTIPLEXER_LABEL_ZELLIJ="Zellij (default)"
+OMAWSL_MULTIPLEXER_LABEL_HERDR="Herdr (preview, built for AI coding agents)"
+
+OMAWSL_HERDR_NOTIFY_LABEL_SOUND="Sound"
+OMAWSL_HERDR_NOTIFY_LABEL_OFF="Off"
+
+# ---------------------------------------------------------------------------
+# Pure-bash string, version, and CSV utilities
+# ---------------------------------------------------------------------------
 
 # omawsl_version_ge <version> <minimum>
-# Compares two "MAJOR.MINOR" version strings using pure bash arithmetic - no
-# `bc` dependency, since bc is not guaranteed present on a fresh image and
-# this runs before any apt install has happened (see check-version.sh).
+# Compares MAJOR.MINOR strings in pure bash (no bc dependency).
 omawsl_version_ge() {
   local version="$1" minimum="$2"
   local v_major="${version%%.*}" m_major="${minimum%%.*}"
@@ -16,132 +38,120 @@ omawsl_version_ge() {
     return 0
   elif (( 10#$v_major < 10#$m_major )); then
     return 1
-  else
-    (( 10#$v_minor >= 10#$m_minor ))
   fi
+  (( 10#$v_minor >= 10#$m_minor ))
 }
 
-# omawsl_list_has <comma_delimited_list> <item>
-# Robust membership check on a comma-delimited string. Wraps both sides in
-# delimiters and matches the whole token, rather than a bare substring check
-# (which would misfire if one option's name is a substring of another).
+# omawsl_extract_semver <text>
+# Prints the first X.Y.Z token from <text>, or empty string if absent.
+omawsl_extract_semver() {
+  if [[ "$1" =~ ([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  fi
+  return 0
+}
+
+# omawsl_list_has <csv> <item>
+# Whole-token membership check on a comma-delimited string.
 omawsl_list_has() {
-  local list="$1" item="$2"
-  [[ ",$list," == *",$item,"* ]]
+  [[ ",$1," == *",$2,"* ]]
 }
 
-# omawsl_is_wsl2_kernel <kernel_release_string>
-# Pure string-matching logic, separated from the real `uname -r` call so it's
-# unit-testable with fixture strings. Verified against a real WSL2 Ubuntu
-# 26.04 instance: `uname -r` reports "6.18.33.2-microsoft-standard-WSL2".
+# omawsl_merge_csv <a> <b>
+# Order-preserving, deduplicated union of two comma-delimited lists.
+omawsl_merge_csv() {
+  local result="$1" b="$2" item
+  local -a items=()
+  IFS=',' read -ra items <<< "$b"
+  for item in "${items[@]}"; do
+    [[ -n "$item" ]] || continue
+    if ! omawsl_list_has "$result" "$item"; then
+      result="${result:+$result,}$item"
+    fi
+  done
+  printf '%s\n' "$result"
+}
+
+# omawsl_remove_from_csv <csv> <item>
+# Removes one whole-token item from a comma-delimited list, preserving order.
+omawsl_remove_from_csv() {
+  local csv="$1" item="$2" result="" tok
+  local -a items=()
+  IFS=',' read -ra items <<< "$csv"
+  for tok in "${items[@]}"; do
+    [[ -n "$tok" && "$tok" != "$item" ]] || continue
+    result="${result:+$result,}$tok"
+  done
+  printf '%s\n' "$result"
+}
+
+# omawsl_multiplexer_slug <label_or_slug>
+omawsl_multiplexer_slug() {
+  case "$1" in
+    "$OMAWSL_MULTIPLEXER_LABEL_HERDR"|herdr) echo "herdr" ;;
+    *) echo "zellij" ;;
+  esac
+}
+
+# omawsl_herdr_notifications_slug <label_or_slug>
+omawsl_herdr_notifications_slug() {
+  case "$1" in
+    "$OMAWSL_HERDR_NOTIFY_LABEL_SOUND"|sound) echo "sound" ;;
+    "$OMAWSL_HERDR_NOTIFY_LABEL_OFF"|off) echo "off" ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# Environment & platform detection
+# ---------------------------------------------------------------------------
+
+# omawsl_is_wsl2_kernel <kernel_release>
 omawsl_is_wsl2_kernel() {
-  local kernel="$1"
-  [[ "$kernel" == *microsoft-standard-WSL2* ]]
+  [[ "$1" == *microsoft-standard-WSL2* ]]
 }
 
-# omawsl_is_wsl2
-# Returns 0 if running inside WSL2 specifically (not WSL1, not bare Linux).
 omawsl_is_wsl2() {
   omawsl_is_wsl2_kernel "$(uname -r)"
 }
 
-# omawsl_choices_dir
-# Directory holding persisted first-run choices and version state.
-# Overridable via OMAWSL_STATE_DIR for testing.
-omawsl_choices_dir() {
-  echo "${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}"
-}
-
-# omawsl_save_choice <key> <value>
-# Persists one KEY="value" line to choices.env, replacing any prior line for
-# that key. Idempotent: calling it again with the same key overwrites rather
-# than duplicating. Escapes backslashes and double-quotes in the value so a
-# name/choice containing either round-trips correctly (backslash first, then
-# quote, so the escaping is reversible on read).
-omawsl_save_choice() {
-  local key="$1" value="$2"
-  local dir; dir="$(omawsl_choices_dir)"
-  mkdir -p "$dir"
-  local file="$dir/choices.env"
-  touch "$file"
-  local tmp; tmp="$(mktemp)"
-  grep -v "^${key}=" "$file" > "$tmp" 2>/dev/null || true
-  local escaped="${value//\\/\\\\}"
-  escaped="${escaped//\"/\\\"}"
-  printf '%s="%s"\n' "$key" "$escaped" >> "$tmp"
-  mv "$tmp" "$file"
-}
-
-# omawsl_load_choice <key>
-# Prints the persisted value for key, or an empty string if never set.
-# Deliberately does NOT `source` choices.env: that would execute the file's
-# content as shell code, so a persisted value containing `$`, backticks, or
-# `"` (e.g. from a user's own name/email, via identification.sh) could
-# inject arbitrary commands on read. Extracts the value with grep + pure
-# string manipulation instead - never eval'd, never sourced - and reverses
-# the escaping omawsl_save_choice applied (quote-escape first, then
-# backslash, the opposite order from encoding).
-omawsl_load_choice() {
-  local key="$1"
-  local file; file="$(omawsl_choices_dir)/choices.env"
-  [[ -f "$file" ]] || { echo ""; return 0; }
-  local line
-  line="$(grep "^${key}=" "$file" | tail -n1)"
-  [[ -z "$line" ]] && { echo ""; return 0; }
-  line="${line#*=\"}"
-  line="${line%\"}"
-  line="${line//\\\"/\"}"
-  line="${line//\\\\/\\}"
-  echo "$line"
-}
-
-# omawsl_docker_reachable
-# True if `docker` is on PATH AND actually functional. Shared by
-# windows-prereq-checklist.sh (deciding whether Docker Desktop needs
-# flagging as a pending Windows-side prerequisite) and docker.sh's own
-# Desktop-mode detect-and-defer check (design spec §6, §9).
-#
-# Deliberately checks more than PATH presence: Docker Desktop drops a
-# 'docker' shim onto every WSL distro's PATH, even ones without WSL
-# integration enabled for that distro - it just prints a friendly "activate
-# WSL integration" nudge and exits non-zero rather than a real command not
-# found. A bare `command -v docker` check can't tell that apart from a
-# genuinely working docker - confirmed as a real false positive on a real
-# machine, which let later steps call `sudo docker ...` directly and hit a
-# raw "command not found" instead of omawsl's own graceful deferral message.
+# Checks PATH and `docker info`: Docker Desktop installs a shim that exits
+# non-zero when WSL integration is disabled for this distro.
 omawsl_docker_reachable() {
   command -v docker &>/dev/null && docker info &>/dev/null
 }
 
-# omawsl_code_reachable
-# True if VS Code's `code` CLI is reachable (via Win32 interop once VS
-# Code is installed on Windows). Shared by windows-prereq-checklist.sh
-# and app-vscode.sh's own detect-and-defer check (design spec §6, §10).
 omawsl_code_reachable() {
   command -v code &>/dev/null
 }
 
-# omawsl_cursor_reachable
-# Same shape as omawsl_code_reachable, for Cursor's `cursor` CLI.
 omawsl_cursor_reachable() {
   command -v cursor &>/dev/null
 }
 
+# omawsl_ubuntu_codename
+# Reads VERSION_CODENAME from /etc/os-release in pure bash without sourcing it.
+omawsl_ubuntu_codename() {
+  local file="${1:-/etc/os-release}" line val=""
+  [[ -f "$file" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" == VERSION_CODENAME=* ]]; then
+      val="${line#VERSION_CODENAME=}"
+      val="${val%\"}"
+      val="${val#\"}"
+      break
+    fi
+  done < "$file"
+  [[ -n "$val" ]] && printf '%s\n' "$val"
+}
+
 # omawsl_windows_userprofile
-# The Windows user's profile folder as a WSL path (e.g. /mnt/c/Users/<name>),
-# found by looking in /mnt/c/Users rather than asking Windows - omawsl never
-# starts Windows programs (cmd.exe, powershell.exe) from WSL. The Windows
-# username often differs from $USER (design spec §11), so this doesn't
-# assume they match: a profile is any folder there with an AppData folder,
-# Windows' own (Default, Public, ...) aside. One profile: that's it. Several:
-# the one named like $USER (case-insensitive), else it says which it found
-# and fails, so the Windows-side step is skipped. No Windows side at all
-# (not WSL, or the bats suite): fails quietly. OMAWSL_WINDOWS_USERS_DIR is
-# overridable so tests never reach the real /mnt/c/Users.
+# Resolves the Windows user profile under /mnt/c/Users without starting any
+# Windows program (CONTRIBUTING.md). Fails quietly when no Windows side exists.
 omawsl_windows_userprofile() {
   local users_dir="${OMAWSL_WINDOWS_USERS_DIR:-/mnt/c/Users}" dir name
   local -a profiles=()
   for dir in "$users_dir"/*/; do
+    [[ -d "$dir" ]] || continue
     dir="${dir%/}"
     name="${dir##*/}"
     case "$name" in
@@ -149,105 +159,250 @@ omawsl_windows_userprofile() {
     esac
     [[ -d "$dir/AppData" ]] && profiles+=("$dir")
   done
+
   if ((${#profiles[@]} == 1)); then
-    echo "${profiles[0]}"
+    printf '%s\n' "${profiles[0]}"
     return 0
   fi
   ((${#profiles[@]} > 1)) || return 1
+
   local user="${USER:-}"
   for dir in "${profiles[@]}"; do
     name="${dir##*/}"
     if [[ -n "$user" && "${name,,}" == "${user,,}" ]]; then
-      echo "$dir"
+      printf '%s\n' "$dir"
       return 0
     fi
   done
+
   local names=""
-  for dir in "${profiles[@]}"; do names+="${names:+, }${dir##*/}"; done
+  for dir in "${profiles[@]}"; do
+    names+="${names:+, }${dir##*/}"
+  done
   echo "omawsl: found several Windows profiles ($names) and none is named $USER - skipping the Windows-side theme settings." >&2
   return 1
 }
 
+# omawsl_testing_branch [checkout_dir]
+# Prints the current branch name if it differs from master; fails otherwise.
+omawsl_testing_branch() {
+  local dir="${1:-${OMAWSL_HOME:-$HOME/.local/share/omawsl}}" branch
+  branch="$(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null)" || return 1
+  [[ -n "$branch" && "$branch" != master ]] || return 1
+  printf '%s\n' "$branch"
+}
+
+# ---------------------------------------------------------------------------
+# Persisted state (choices.env & version)
+# ---------------------------------------------------------------------------
+
+omawsl_choices_dir() {
+  printf '%s\n' "${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}"
+}
+
+# omawsl_save_choices <key1> <val1> [<key2> <val2> ...]
+# Atomically persists one or more KEY="value" entries to choices.env in a
+# single read/write pass. Escapes \ and " so values round-trip safely.
+omawsl_save_choices() {
+  (($# >= 2 && $# % 2 == 0)) || return 1
+  local dir="${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}"
+  [[ -d "$dir" ]] || mkdir -p "$dir"
+  local file="$dir/choices.env"
+
+  local -A updates=()
+  local -a order=()
+  local key val
+  while (($# >= 2)); do
+    key="$1"; val="$2"; shift 2
+    [[ -n "${updates[$key]+x}" ]] || order+=("$key")
+    updates["$key"]="$val"
+  done
+
+  local -a out=()
+  local line existing_key
+  if [[ -f "$file" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      existing_key="${line%%=*}"
+      if [[ "$line" == *=* && -n "${updates[$existing_key]+x}" ]]; then
+        continue
+      fi
+      out+=("$line")
+    done < "$file"
+  fi
+
+  local escaped
+  for key in "${order[@]}"; do
+    escaped="${updates[$key]//\\/\\\\}"
+    escaped="${escaped//\"/\\\"}"
+    out+=("${key}=\"${escaped}\"")
+  done
+
+  local tmp
+  tmp="$(mktemp "$dir/.choices.env.XXXXXX")"
+  printf '%s\n' "${out[@]}" > "$tmp"
+  mv -f "$tmp" "$file"
+}
+
+# omawsl_save_choice <key> <value>
+omawsl_save_choice() {
+  omawsl_save_choices "$1" "$2"
+}
+
+# omawsl_load_choice <key>
+# Pure-bash reader for choices.env (zero forks, never eval'd or sourced).
+omawsl_load_choice() {
+  local key="$1"
+  local file="${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}/choices.env"
+  [[ -f "$file" ]] || { echo ""; return 0; }
+  local line match=""
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == "${key}="* ]] && match="$line"
+  done < "$file"
+  [[ -n "$match" ]] || { echo ""; return 0; }
+  match="${match#*=\"}"
+  match="${match%\"}"
+  match="${match//\\\"/\"}"
+  match="${match//\\\\/\\}"
+  printf '%s\n' "$match"
+}
+
 # omawsl_write_version_state <root_dir>
-# Copies <root_dir>/version into the persisted state dir (design spec §8:
-# a fresh install already reflects current desired state, so the first
-# `bin/omawsl migrate` doesn't treat every historical migration as
-# pending). Moved here from install.sh (Phase 1) so bin/omawsl-sub/migrate.sh
-# (Phase 7) can reuse it without duplicating - takes root_dir as an
-# explicit argument rather than reading a global, so both callers stay
-# self-contained and testable in isolation.
 omawsl_write_version_state() {
   local root_dir="$1"
-  local dir; dir="$(omawsl_choices_dir)"
-  mkdir -p "$dir"
+  local dir="${OMAWSL_STATE_DIR:-$HOME/.local/state/omawsl}"
+  [[ -d "$dir" ]] || mkdir -p "$dir"
   cp "$root_dir/version" "$dir/version"
 }
 
-# omawsl_merge_csv <a> <b>
-# Union of two comma-delimited lists, de-duplicated, order-preserving
-# (a's items first, then any of b's items not already in a) - via
-# omawsl_list_has, so this respects the same whole-token matching every
-# other membership check in this repo uses.
-omawsl_merge_csv() {
-  local a="$1" b="$2"
-  local result="$a"
-  local item
-  IFS=',' read -ra items <<< "$b"
-  for item in "${items[@]}"; do
-    [[ -z "$item" ]] && continue
-    if ! omawsl_list_has "$result" "$item"; then
-      result="${result:+$result,}$item"
-    fi
-  done
-  echo "$result"
+# ---------------------------------------------------------------------------
+# Config-safety & file helpers
+# ---------------------------------------------------------------------------
+
+# omawsl_ensure_bashrc_source_line <bashrc_file> <target_file>
+# Idempotently appends one guarded marker block sourcing <target_file>.
+omawsl_ensure_bashrc_source_line() {
+  local bashrc_file="$1" target_file="$2"
+  [[ -f "$bashrc_file" ]] || : > "$bashrc_file"
+  local line
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == *'# >>> omawsl >>>'* ]] && return 0
+  done < "$bashrc_file"
+  printf '\n# >>> omawsl >>>\n[ -f "%s" ] && source "%s"\n# <<< omawsl <<<\n' \
+    "$target_file" "$target_file" >> "$bashrc_file"
 }
 
-# omawsl_remove_from_csv <csv> <item>
-# Inverse of omawsl_merge_csv: removes one item from a comma-delimited
-# list (whole-token match, via omawsl_list_has's own convention - not a
-# bare substring), order-preserving for whatever remains. No-ops cleanly
-# if the item isn't present.
-omawsl_remove_from_csv() {
-  local csv="$1" item="$2"
-  local result="" tok
-  IFS=',' read -ra items <<< "$csv"
-  for tok in "${items[@]}"; do
-    [[ -z "$tok" ]] && continue
-    [[ "$tok" == "$item" ]] && continue
-    result="${result:+$result,}$tok"
-  done
-  echo "$result"
+# omawsl_bashrc_zellij_autostart_line [bashrc_file]
+# Prints the 1-based line number of the first uncommented zellij auto-start
+# line in ~/.bashrc; returns 1 when none exists.
+omawsl_bashrc_zellij_autostart_line() {
+  local bashrc_file="${1:-$HOME/.bashrc}"
+  [[ -f "$bashrc_file" ]] || return 1
+  local line n=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    n=$((n + 1))
+    if [[ "$line" == *"zellij setup --generate-auto-start"* ]]; then
+      local before="${line%%zellij setup --generate-auto-start*}"
+      if [[ "$before" != *"#"* ]]; then
+        printf '%d\n' "$n"
+        return 0
+      fi
+    fi
+  done < "$bashrc_file"
+  return 1
+}
+
+# omawsl_copy_config_if_absent <src> <dst>
+# Copy-if-absent deployment helper so user-edited configs are never overwritten.
+omawsl_copy_config_if_absent() {
+  local src="$1" dst="$2"
+  [[ -f "$dst" ]] && return 0
+  mkdir -p "${dst%/*}"
+  cp "$src" "$dst"
+}
+
+# omawsl_sed_replace <file> <sed_expr>
+# Portable in-place sed replacement (avoids GNU vs BSD `sed -i` differences).
+omawsl_sed_replace() {
+  local file="$1" expr="$2" tmp
+  tmp="$(mktemp)"
+  sed -E "$expr" "$file" > "$tmp"
+  cat "$tmp" > "$file"
+  rm -f "$tmp"
+}
+
+# ---------------------------------------------------------------------------
+# Package & tool installation helpers
+# ---------------------------------------------------------------------------
+
+_OMAWSL_APT_UPDATED="${_OMAWSL_APT_UPDATED:-0}"
+
+# Runs `sudo apt-get update -qq` once per process session (avoids 4-5 redundant
+# cache refreshes during a full install.sh run, while staying standalone-safe).
+omawsl_apt_update_once() {
+  [[ "$_OMAWSL_APT_UPDATED" -eq 1 ]] && return 0
+  sudo apt-get update -qq
+  _OMAWSL_APT_UPDATED=1
+}
+
+# Forces an apt cache refresh (required immediately after adding a new repo).
+omawsl_apt_update_force() {
+  sudo apt-get update -qq
+  _OMAWSL_APT_UPDATED=1
+}
+
+# omawsl_install_apt_repo_package <label> <cmd> <pkg> <sources_file> <keyrings_dir> <gpg_name> <gpg_url> <repo_line>
+# Idempotent, failure-isolated third-party apt repo + package installer.
+# Cleans up a broken sources file on failure so later apt-get calls stay clean.
+omawsl_install_apt_repo_package() {
+  local label="$1" cmd="$2" pkg="$3" sources_file="$4" keyrings_dir="$5"
+  local gpg_name="$6" gpg_url="$7" repo_line="$8"
+
+  command -v "$cmd" &>/dev/null && return 0
+
+  local ok=1
+  {
+    if [[ ! -f "$sources_file" ]]; then
+      sudo install -m 0755 -d "$keyrings_dir" &&
+      curl -fsSL "$gpg_url" | sudo gpg --yes --dearmor -o "$keyrings_dir/$gpg_name" &&
+      sudo tee "$sources_file" >/dev/null <<< "$repo_line" &&
+      omawsl_apt_update_force
+    fi &&
+    sudo apt-get install -y "$pkg"
+  } || ok=0
+
+  if [[ "$ok" -eq 0 ]]; then
+    sudo rm -f "$sources_file"
+    echo "omawsl: $label install failed (repo unreachable?) - skipping, continuing with the rest of the run."
+  fi
+}
+
+# omawsl_uninstall_apt_repo_package <label> <cmd> <pkg> <sources_file> <keyring_file>
+omawsl_uninstall_apt_repo_package() {
+  local label="$1" cmd="$2" pkg="$3" sources_file="$4" keyring_file="$5"
+  if ! command -v "$cmd" &>/dev/null; then
+    echo "omawsl: $label isn't installed - nothing to do."
+    return 0
+  fi
+  sudo apt-get purge -y "$pkg"
+  sudo rm -f "$sources_file" "$keyring_file"
+  echo "omawsl: $label removed."
 }
 
 # omawsl_install_npm_cli_wrapper <npm_package> <bin_name>
-# Installs <npm_package> globally via a private mise-managed Node runtime
-# and writes a $HOME/.local/bin/<bin_name> wrapper that execs it through
-# that same runtime - the install+wrap+chmod shape shared by every
-# mise-managed npm CLI this repo provisions (tree-sitter-cli, @openai/codex,
-# @github/copilot), factored out so a future change to that shape (e.g. a
-# different Node version pin) only needs to happen here, not once per
-# call site. Assumes <bin_name> is both the wrapper's filename and the
-# command exec'd inside `mise exec` - true for all current callers, since
-# each npm package's installed binary name matches the wrapper name they
-# pass in. npm's output is captured and its "npm warn allow-scripts" lines
-# (npm >=11.16, e.g. tree-sitter-cli's `install: node install.js`) are
-# filtered out before being printed - noise here, not a real problem: the
-# script still runs either way, and its suggested remedy
-# (`npm approve-scripts`) errors out on a global install anyway, since
-# there's no project package.json to record the approval in (issue #27,
-# upstream npm/cli#9463). Every other npm warning (deprecations,
-# EBADENGINE, ERESOLVE, audit notices, ...) still passes through
-# untouched, same "silence one known-benign message, keep everything else
-# visible" approach as the curl 404 handling in
-# omawsl_install_azure_cli's codename probe.
+# Installs <npm_package> globally via a private mise-managed Node runtime and
+# writes an executable wrapper in ~/.local/bin/<bin_name>.
 omawsl_install_npm_cli_wrapper() {
-  local package="$1" bin_name="$2"
-  local npm_output
+  local package="$1" bin_name="$2" npm_output line
   npm_output="$(mise exec node@lts -- npm install -g "$package" 2>&1)" || {
     printf '%s\n' "$npm_output" >&2
     return 1
   }
-  printf '%s\n' "$npm_output" | grep -v '^npm warn allow-scripts' || true
+  # Filter npm >=11.16 allow-scripts advisory noise (npm/cli#9463) while keeping
+  # all other warnings visible.
+  while IFS= read -r line; do
+    [[ "$line" == "npm warn allow-scripts"* ]] && continue
+    printf '%s\n' "$line"
+  done <<< "$npm_output"
 
   mkdir -p "$HOME/.local/bin"
   cat > "$HOME/.local/bin/$bin_name" <<WRAPPER
@@ -257,84 +412,11 @@ WRAPPER
   chmod +x "$HOME/.local/bin/$bin_name"
 }
 
-# omawsl_ensure_bashrc_source_line <bashrc_file> <target_file>
-# Appends exactly one guarded, marker-delimited `source <target_file>` line
-# to <bashrc_file>, only if not already present - the corp-safe config
-# editing policy: omawsl owns <target_file> outright (freely rewritten elsewhere) but adds
-# at most one small, idempotent line to a file it doesn't own, never
-# touching anything already there. Creates <bashrc_file> if missing.
-omawsl_ensure_bashrc_source_line() {
-  local bashrc_file="$1" target_file="$2"
-  touch "$bashrc_file"
-  if grep -qF '# >>> omawsl >>>' "$bashrc_file"; then
-    return 0
+# omawsl_uninstall_npm_cli_wrapper <npm_package> <bin_name>
+omawsl_uninstall_npm_cli_wrapper() {
+  local package="$1" bin_name="$2"
+  if command -v mise &>/dev/null; then
+    mise exec node@lts -- npm uninstall -g "$package" || true
   fi
-  {
-    printf '\n# >>> omawsl >>>\n'
-    printf '[ -f "%s" ] && source "%s"\n' "$target_file" "$target_file"
-    printf '# <<< omawsl <<<\n'
-  } >> "$bashrc_file"
-}
-
-# Terminal multiplexer choice (issue #10) - the picker labels, shared by
-# install/first-run-choices.sh and `omawsl multiplexer`, so the two can't
-# drift. choices.env stores the slug, not the label: configs/bashrc
-# compares it on every single shell start.
-OMAWSL_MULTIPLEXER_LABEL_ZELLIJ="Zellij (default)"
-OMAWSL_MULTIPLEXER_LABEL_HERDR="Herdr (preview, built for AI coding agents)"
-
-# omawsl_multiplexer_slug <label_or_slug>
-# "herdr" for Herdr's label or slug; "zellij" for anything else, including
-# an empty answer - zellij is the default everywhere.
-omawsl_multiplexer_slug() {
-  case "$1" in
-    "$OMAWSL_MULTIPLEXER_LABEL_HERDR"|herdr) echo "herdr" ;;
-    *) echo "zellij" ;;
-  esac
-}
-
-# omawsl_bashrc_zellij_autostart_line [bashrc_file]
-# Line number of the first uncommented `zellij setup --generate-auto-start`
-# line in ~/.bashrc; fails when there's none. That line (from zellij's own
-# docs or an older setup, never written by omawsl) starts zellij whenever
-# $ZELLIJ is unset - before omawsl's block can open Herdr, and again inside
-# every Herdr pane. omawsl never edits lines it doesn't own
-# (docs/config-safety.md), so callers only point at it.
-omawsl_bashrc_zellij_autostart_line() {
-  local bashrc_file="${1:-$HOME/.bashrc}"
-  [[ -f "$bashrc_file" ]] || return 1
-  local n
-  n="$(grep -nE '^[^#]*zellij setup --generate-auto-start' "$bashrc_file" | head -n1 | cut -d: -f1)"
-  [[ -n "$n" ]] || return 1
-  echo "$n"
-}
-
-# Herdr agent notifications - the picker labels, shared by
-# install/first-run-choices.sh and `omawsl notifications` for the same
-# reason as the multiplexer labels above. choices.env stores the slug.
-OMAWSL_HERDR_NOTIFY_LABEL_SOUND="Sound"
-OMAWSL_HERDR_NOTIFY_LABEL_OFF="Off"
-
-# omawsl_herdr_notifications_slug <label_or_slug>
-# sound/off for a label or slug; empty for anything else,
-# including a cancelled picker - unlike the multiplexer there's no default
-# to fall back to, an unanswered question just leaves Herdr's own settings.
-omawsl_herdr_notifications_slug() {
-  case "$1" in
-    "$OMAWSL_HERDR_NOTIFY_LABEL_SOUND"|sound) echo "sound" ;;
-    "$OMAWSL_HERDR_NOTIFY_LABEL_OFF"|off) echo "off" ;;
-  esac
-}
-
-# omawsl_testing_branch [checkout_dir]
-# The branch an install is on when that isn't master - i.e. a machine
-# testing a feature/fix branch via `omawsl update --ref` before it's
-# merged (docs/testing-changes.md). Prints nothing (and fails) on master,
-# or when there's no git checkout at all.
-omawsl_testing_branch() {
-  local dir="${1:-${OMAWSL_HOME:-$HOME/.local/share/omawsl}}"
-  local branch
-  branch="$(git -C "$dir" rev-parse --abbrev-ref HEAD 2>/dev/null)" || return 1
-  [[ -n "$branch" && "$branch" != master ]] || return 1
-  echo "$branch"
+  rm -f "$HOME/.local/bin/$bin_name"
 }
