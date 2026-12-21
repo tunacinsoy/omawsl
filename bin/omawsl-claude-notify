@@ -47,10 +47,12 @@ case "$event" in
     ;;
   notify)
     # Single jq pass: validate object and extract notification fields.
-    IFS=$'\t' read -r ntype transcript msg < <(jq -r '
+    # \x1f, not a tab: tab is IFS whitespace, so an empty field between two
+    # tabs would collapse and shift the later fields left.
+    IFS=$'\x1f' read -r ntype transcript msg < <(jq -r '
       if type != "object" then halt_error(1) else
         [(.notification_type // ""), (.transcript_path // ""), (.message // "")]
-        | map(gsub("[\t\r\n]"; " ")) | @tsv
+        | map(gsub("[\u001f\r\n]"; " ")) | join("\u001f")
       end
     ' <<< "$input" 2>/dev/null) || exit 0
     case "$ntype" in
