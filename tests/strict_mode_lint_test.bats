@@ -160,3 +160,20 @@ clean() { [ -z "$output" ] || { echo "flagged: $output"; return 1; }; }
   run lint_snippet $'f() {\n  a && b\n  # done\n}'
   flagged
 }
+
+# --- the repo --------------------------------------------------------------
+
+@test "no function in bin/ install/ uninstall/ themes/ migrations/ ends in an accidental && (fix: if, return 0, or # predicate)" {
+  local -a files=()
+  local f
+  while IFS= read -r f; do
+    case "$f" in
+      *.sh) files+=("$f") ;;
+      *) [[ "$(head -1 "$f")" == "#!"*bash* ]] && files+=("$f") ;;
+    esac
+  done < <(find "$REPO_ROOT"/{bin,install,uninstall,themes,migrations} -type f | sort)
+  [ "${#files[@]}" -gt 40 ]
+  run awk -f "$REPO_ROOT/tests/helpers/strict_lint.awk" "${files[@]}"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ] || { echo "$output"; return 1; }
+}

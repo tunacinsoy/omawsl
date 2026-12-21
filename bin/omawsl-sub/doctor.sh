@@ -46,6 +46,7 @@ omawsl_doctor_language_installed() {
   esac
 }
 
+# predicate
 omawsl_doctor_cloud_installed() {
   [[ "${OMAWSL_ITEM_CATEGORY[$1]:-}" == cloud ]] || return 1
   local bin="${OMAWSL_ITEM_BIN[$1]:-}"
