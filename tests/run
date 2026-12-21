@@ -10,8 +10,7 @@ set -euo pipefail
 #   tests/run --filter 'ruleset' tests/
 # The checkout is mounted read-only and copied into the container without
 # its .git (a worktree's .git points at a host path), so a run never writes
-# into it. tests/machine/*.bats are not run here: they
-# check a real WSL2 machine (see tests/machine/run).
+# into it.
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 image=omawsl-tests
