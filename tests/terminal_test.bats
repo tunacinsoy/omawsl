@@ -20,6 +20,7 @@ setup() {
   # rationale) so it doesn't disturb the other curl|bash / curl|tar pipes
   # this full-pipeline test also exercises.
   stub_command_output_for curl "api.github.com/repos/jesseduffield/lazydocker" '{"tag_name": "v8.8.8"}'
+  stub_command_output_for curl "api.github.com/repos/jesseduffield/lazygit" '{"tag_name": "v9.9.9"}'
   stub_command gpg
   # apps-terminal.sh (Task 1, Phase 4) installs lazydocker/zellij via a
   # real `curl | tar` when they aren't already present. Neither is
@@ -28,7 +29,9 @@ setup() {
   # this mirrors apps_terminal_test.bats's own stubbing exactly, keeping
   # this full-pipeline test hermetic instead of dependent on host state.
   stub_command tar
-  stub_hide_command lazydocker zellij
+  # Hide every tool apps-terminal.sh installs from a release, not just
+  # these two, so the run doesn't depend on what this host already has.
+  stub_hide_command lazydocker zellij lazygit fastfetch starship
 
   # Pre-seed systemd=true so the Docker engine-mode step (§9) doesn't stop
   # this run early asking for a WSL restart - that early-exit path has its
@@ -52,6 +55,9 @@ setup() {
   # re-exercised here.
   : > "$OMAWSL_DOCKER_APT_SOURCES_FILE"
   export USER=testuser
+  # apps-terminal.sh picks release downloads by arch: pin amd64 so the run
+  # matches on an arm64 host (an Apple Silicon Mac running tests/run).
+  stub_command_output_for dpkg "--print-architecture" amd64
 }
 
 @test "runs every terminal script in the documented fixed order" {
