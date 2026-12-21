@@ -161,9 +161,49 @@ clean() { [ -z "$output" ] || { echo "flagged: $output"; return 1; }; }
   flagged
 }
 
+@test "an && ending followed by ; return 0 on the same line is fine" {
+  run lint_snippet $'f() {\n  a && b; return 0\n}'
+  clean
+}
+
+@test "an && ending after another statement on the same line is flagged" {
+  run lint_snippet $'f() {\n  echo x; a && b\n}'
+  flagged
+}
+
+@test "a one-line if as the last statement is fine" {
+  run lint_snippet $'f() {\n  if [[ -n "$x" ]] && y; then z; fi\n}'
+  clean
+}
+
+@test "an && ending continued with a backslash is flagged" {
+  run lint_snippet $'f() {\n  [[ -n "$x" ]] && gum style \\\n    --bold hi\n}'
+  flagged
+}
+
+@test "a heredoc body can't close the function early" {
+  run lint_snippet $'f() {\n  cat <<EOF\n}\ng() {\nEOF\n  a && b\n}'
+  flagged
+}
+
+@test "an && line inside a heredoc body is data, not the last statement" {
+  run lint_snippet $'f() {\n  cat <<EOF\nx && y\nEOF\n}'
+  clean
+}
+
+@test "a heredoc delimiter with digits ends where it should" {
+  run lint_snippet $'g() {\n  cat <<EOF2\ntext\nEOF2\n}\nf() {\n  a && b\n}'
+  flagged
+}
+
+@test "a << shift inside (( )) isn't taken for a heredoc" {
+  run lint_snippet $'g() {\n  echo $(( 1 << n ))\n}\nf() {\n  a && b\n}'
+  flagged
+}
+
 # --- the repo --------------------------------------------------------------
 
-@test "no function in bin/ install/ uninstall/ themes/ migrations/ ends in an accidental && (fix: if, return 0, or # predicate)" {
+@test "no function in boot.sh, install.sh, bin/ install/ uninstall/ themes/ migrations/ ends in an accidental && (fix: if, return 0, or # predicate)" {
   local -a files=()
   local f
   while IFS= read -r f; do
@@ -171,7 +211,7 @@ clean() { [ -z "$output" ] || { echo "flagged: $output"; return 1; }; }
       *.sh) files+=("$f") ;;
       *) [[ "$(head -1 "$f")" == "#!"*bash* ]] && files+=("$f") ;;
     esac
-  done < <(find "$REPO_ROOT"/{bin,install,uninstall,themes,migrations} -type f | sort)
+  done < <(find "$REPO_ROOT"/{bin,install,uninstall,themes,migrations} -type f | sort; printf '%s\n' "$REPO_ROOT/boot.sh" "$REPO_ROOT/install.sh")
   [ "${#files[@]}" -gt 40 ]
   run awk -f "$REPO_ROOT/tests/helpers/strict_lint.awk" "${files[@]}"
   [ "$status" -eq 0 ]

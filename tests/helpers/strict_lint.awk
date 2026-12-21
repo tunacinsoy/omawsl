@@ -23,7 +23,10 @@ function clean(s,    out, i, n, c, q, prev) {
       if (c == "\"") q = ""
       continue
     }
-    if (c == "\\") { i++; prev = "x"; continue }
+    if (c == "\\") {
+      if (i == n) { out = out c; break }  # a line continuation: keep it
+      i++; prev = "x"; continue
+    }
     if (c == "'" || c == "\"") { q = c; out = out "Q"; prev = c; continue }
     if (c == "#" && prev ~ /[ \t;]/) break
     out = out c; prev = c
@@ -114,10 +117,13 @@ infn && /^\}/ {
 }
 
 infn {
-  if ($0 ~ /<<-?[ \t]*['"]?[A-Za-z_]+/ && $0 !~ /<<</) {
-    heredoc = $0; sub(/.*<<-?[ \t]*['"]?/, "", heredoc); sub(/[^A-Za-z_].*/, "", heredoc)
-  }
   c = clean($0)
+  # A here-document starts here when `<<` survives clean() (so it isn't in
+  # quotes or (( ))) and isn't `<<<`. The delimiter is read from the raw
+  # line, since clean() replaced a quoted one with Q.
+  if (c ~ /<<-?[ \t]*(Q|[A-Za-z0-9_])/ && c !~ /<<</) {
+    heredoc = $0; sub(/^[^<]*<<-?[ \t]*['"]?/, "", heredoc); sub(/[^A-Za-z0-9_-].*/, "", heredoc)
+  }
   if (c == "") { prevraw = $0; next }
 
   stmt = (pending != "" ? pending " " : "") c
@@ -133,7 +139,7 @@ infn {
   } else if (stmt ~ /;;$/) {
     last = ";;"
   } else {
-    last = stmt
+    last = last_segment(stmt)
   }
   prevraw = $0
 }
