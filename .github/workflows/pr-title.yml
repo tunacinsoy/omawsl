@@ -1,0 +1,25 @@
+# Required by master's ruleset (see CONTRIBUTING.md): a PR title names its
+# type (feat:, fix:, docs:...), which decides the release its merge makes,
+# and a PR that makes one says what changed in "## Release notes"
+# (.github/scripts/release.sh). `edited` re-runs it when the title or the
+# description is fixed. Not path-filtered: a required check that skips a PR
+# would leave it waiting forever.
+name: pr-title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the title and release notes
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: bash .github/scripts/release.sh
