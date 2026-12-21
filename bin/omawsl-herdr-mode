@@ -1,21 +1,9 @@
 #!/usr/bin/env bash
 # omawsl-herdr-mode <mode|action> [direction]
 #
-# Herdr (issue #10) only has a single prefix layer - `prefix+key` - and
-# rejects multi-key sequences outright (`prefix+t+n` is "invalid
-# keybinding"), so configs/zellij.kdl's modal scheme - Ctrl g, then a mode
-# letter (p/t/r/m/o), then an action key - can't be expressed natively.
-# configs/herdr.toml instead binds each mode letter to a small Herdr popup
-# running this script, which draws the same hint line zellij's status bar
-# would, reads the next key itself, and drives Herdr through its CLI
-# socket API. Popups don't get HERDR_PANE_ID (they aren't panes), so the
-# target is re-read from `herdr pane list` before every action - sticky
-# modes (focus/resize/move) change it as they go.
-#
-# Also run as a type = "shell" command for the direct Alt chords whose
-# zellij action has no native Herdr equivalent: MoveFocusOrTab
-# (focus-or-tab), NewPane's auto-direction split (new-pane) and
-# Resize Increase/Decrease (grow/shrink).
+# Emulates zellij's modal keymap (Ctrl g -> p/t/r/m/o -> action) in a Herdr
+# popup, and handles direct Alt chords that have no native Herdr binding
+# (focus-or-tab, new-pane, grow, shrink, quit).
 set -uo pipefail
 
 herdr() { command "${HERDR_BIN_PATH:-herdr}" "$@"; }
@@ -23,16 +11,13 @@ herdr() { command "${HERDR_BIN_PATH:-herdr}" "$@"; }
 pane="" tab="" ws=""
 refresh() {
   read -r pane tab ws < <(herdr pane list |
-    jq -r '.result.panes[] | select(.focused) | "\(.pane_id) \(.tab_id) \(.workspace_id)"' | head -n1)
+    jq -r 'first(.result.panes[] | select(.focused) | "\(.pane_id) \(.tab_id) \(.workspace_id)") // empty')
   pane="${pane:-${HERDR_ACTIVE_PANE_ID:-}}"
   tab="${tab:-${HERDR_ACTIVE_TAB_ID:-}}"
   ws="${ws:-${HERDR_ACTIVE_WORKSPACE_ID:-}}"
 }
 
-# Raw socket call, one JSON request per line, for the API methods the CLI
-# doesn't wrap - `herdr pane focus` only takes a direction, but the
-# socket's pane.focus takes a pane id. Herdr hands custom commands
-# HERDR_SOCKET_PATH.
+# Raw socket call for pane.focus by id (the CLI only accepts a direction).
 focus_pane_id() {
   jq -cn --arg p "$1" '{id: "omawsl", method: "pane.focus", params: {pane_id: $p}}' |
     nc -U -q1 "${HERDR_SOCKET_PATH:?}" >/dev/null
@@ -42,26 +27,21 @@ neighbor() {
   herdr pane neighbor --pane "$pane" --direction "$1" | jq -r '.result.neighbor.neighbor_pane_id // empty'
 }
 
-# Prints the tab $1 steps away from the current one, wrapping like
-# zellij's GoToNextTab/GoToPreviousTab - or, with $2 = nowrap, nothing past
-# either end. Nothing either way when there's only one tab.
 tab_offset() {
   local -a ids
   mapfile -t ids < <(herdr tab list --workspace "$ws" | jq -r '.result.tabs | sort_by(.number) | .[].tab_id')
-  local n=${#ids[@]} i
+  local n=${#ids[@]} i j
   ((n > 1)) || return 0
   for i in "${!ids[@]}"; do
     if [[ ${ids[$i]} == "$tab" ]]; then
-      local j=$((i + $1))
+      j=$((i + $1))
       if [[ ${2:-} == nowrap ]] && ((j < 0 || j >= n)); then return 0; fi
-      echo "${ids[$(((j + n) % n))]}"
+      printf '%s\n' "${ids[$(((j + n) % n))]}"
       return 0
     fi
   done
 }
 
-# Prints the pane $1 steps away from the current one in layout order -
-# zellij's SwitchFocus / MovePane / MovePaneBackwards ordering.
 pane_offset() {
   local -a ids
   mapfile -t ids < <(herdr pane layout --pane "$pane" | jq -r '.result.layout.panes[].pane_id')
@@ -69,69 +49,62 @@ pane_offset() {
   ((n > 1)) || return 0
   for i in "${!ids[@]}"; do
     if [[ ${ids[$i]} == "$pane" ]]; then
-      echo "${ids[$(((i + $1 + n) % n))]}"
+      printf '%s\n' "${ids[$(((i + $1 + n) % n))]}"
       return 0
     fi
   done
-}
-
-opposite() {
-  case $1 in left) echo right ;; right) echo left ;; up) echo down ;; down) echo up ;; esac
 }
 
 focus_or_tab() {
   if [[ -n $(neighbor "$1") ]]; then
     herdr pane focus --pane "$pane" --direction "$1" >/dev/null
   else
-    local t
-    t=$(tab_offset "$([[ $1 == left ]] && echo -1 || echo 1)")
+    local delta=1 t
+    [[ $1 == left ]] && delta=-1
+    t="$(tab_offset "$delta")"
     [[ -n $t ]] && herdr tab focus "$t" >/dev/null
   fi
 }
 
-# zellij's NewPane with no direction splits whichever way leaves the
-# roomier panes - terminal cells are roughly twice as tall as wide.
+# Auto-direction split matching zellij's NewPane (cells are ~2x taller than wide).
 new_pane() {
-  local w h
+  local w h dir=down
   read -r w h < <(herdr pane layout --pane "$pane" |
-    jq -r --arg p "$pane" '.result.layout.panes[] | select(.pane_id == $p) | "\(.rect.width) \(.rect.height)"')
-  local dir=down
+    jq -r --arg p "$pane" 'first(.result.layout.panes[] | select(.pane_id == $p) | "\(.rect.width) \(.rect.height)") // empty')
   ((${w:-0} > ${h:-0} * 2)) && dir=right
   herdr pane split --pane "$pane" --direction "$dir" --focus >/dev/null
 }
 
-# Herdr's `pane resize --direction X` moves the divider toward X, which
-# grows the pane when it has a neighbor on that side - zellij's
-# "Increase X". "Decrease X" is pulling that same edge back in.
 resize_increase() {
   [[ -n $(neighbor "$1") ]] && herdr pane resize --pane "$pane" --direction "$1" >/dev/null
 }
+
 resize_decrease() {
-  [[ -n $(neighbor "$1") ]] && herdr pane resize --pane "$pane" --direction "$(opposite "$1")" >/dev/null
+  local opp
+  case "$1" in
+    left) opp=right ;; right) opp=left ;; up) opp=down ;; down) opp=up ;;
+  esac
+  [[ -n $(neighbor "$1") ]] && herdr pane resize --pane "$pane" --direction "$opp" >/dev/null
 }
-# Resize mode's hjkl: Increase X, except at the screen edge, where there's
-# nothing to grow into - Herdr then moves the pane's other border toward X,
-# so the key still moves a border the way it points.
+
 resize_toward() { herdr pane resize --pane "$pane" --direction "$1" >/dev/null; }
-# Bare "Increase"/"Decrease" (Alt +/-, resize-mode +/-/=): every side
-# that has a neighbor.
+
 resize_all() {
   local d
   for d in left right up down; do "resize_$1" "$d"; done
 }
 
 swap_dir() { herdr pane swap --pane "$pane" --direction "$1" >/dev/null; }
+
 swap_offset() {
   local t
-  t=$(pane_offset "$1")
+  t="$(pane_offset "$1")"
   [[ -n $t ]] && herdr pane swap --source-pane "$pane" --target-pane "$t" >/dev/null
 }
 
-# zellij BreakPaneLeft/Right: into the neighboring tab, or a fresh one
-# when there's no tab on that side.
 break_pane() {
   local t=""
-  [[ -n ${1:-} ]] && t=$(tab_offset "$1" nowrap)
+  [[ -n ${1:-} ]] && t="$(tab_offset "$1" nowrap)"
   if [[ -n $t ]]; then
     herdr pane move "$pane" --tab "$t" --split right --focus >/dev/null
   else
@@ -139,9 +112,6 @@ break_pane() {
   fi
 }
 
-# prompt <question> [text to start from] - the reply is edited in place, so
-# a pre-filled answer can be changed instead of retyped. Called inside
-# $(...), so the question itself goes to the tty directly.
 prompt() {
   printf '\e[?25h\e[H\e[2J %s ' "$1" >/dev/tty
   stty sane
@@ -150,12 +120,10 @@ prompt() {
   printf '%s' "$reply"
 }
 
-# Ctrl g p c - the pane's name doubles as a note, shown under the agent in
-# the sidebar (configs/herdr.toml). Empty clears it.
 note_pane() {
   local note
-  note=$(herdr pane get "$pane" | jq -r '.result.pane.label // empty')
-  note=$(prompt "Pane note (empty clears):" "$note")
+  note="$(herdr pane get "$pane" | jq -r '.result.pane.label // empty')"
+  note="$(prompt "Pane note (empty clears):" "$note")"
   if [[ -n $note ]]; then
     herdr pane rename "$pane" "$note" >/dev/null
   else
@@ -163,11 +131,13 @@ note_pane() {
   fi
 }
 
-# ---------------------------------------------------------------- popup UI
+# ---------------------------------------------------------------------------
+# Popup UI & modes
+# ---------------------------------------------------------------------------
 
 key=""
 read_key() {
-  local k rest
+  local k rest=""
   IFS= read -rsn1 k || return 1
   if [[ $k == $'\e' ]]; then
     IFS= read -rsn2 -t 0.02 rest || true
@@ -175,19 +145,16 @@ read_key() {
       '[A') k=UP ;; '[B') k=DOWN ;; '[C') k=RIGHT ;; '[D') k=LEFT ;; *) k=ESC ;;
     esac
   fi
-  # A real terminal sends Enter as CR; Herdr's popup pty doesn't map it to
-  # NL, so read hands it back as $'\r' rather than as an empty line.
   [[ -z $k || $k == $'\r' ]] && k=ENTER
   key=$k
 }
 
 msg=""
 draw() {
-  local name=$1 hints=$2
-  printf '\e[?25l\e[H\e[2J \e[1;30;42m %s \e[0m  %s\n' "$name" "$hints"
-  printf ' \e[2mEsc/Enter/Ctrl g: back to typing'
-  [[ -n $msg ]] && printf '   \e[0;33m%s' "$msg"
-  printf '\e[0m'
+  local name=$1 hints=$2 suffix=""
+  [[ -n $msg ]] && suffix=$'   \e[0;33m'"$msg"
+  printf '\e[?25l\e[H\e[2J \e[1;30;42m %s \e[0m  %s\n \e[2mEsc/Enter/Ctrl g: back to typing%s\e[0m' \
+    "$name" "$hints" "$suffix"
   msg=""
 }
 
@@ -195,22 +162,19 @@ na() { msg="$1 has no Herdr equivalent"; }
 
 quit_session() {
   local r
-  r=$(prompt "Quit Herdr? This stops every pane in the session [y/N]")
+  r="$(prompt "Quit Herdr? This stops every pane in the session [y/N]")"
   [[ $r == [yY]* ]] && herdr server stop >/dev/null
 }
 
-# Each mode function returns via `mode=<next>` (switch mode, zellij's shared
-# mode letters), `mode=""` (close the popup) or by leaving mode unchanged
-# (stay - zellij's sticky focus/resize/move keys).
 mode_pane() {
   draw PANE "←↓↑→/hjkl focus │ n new │ d down │ r right │ x close │ f fullscreen │ c note │ Tab next │ t m o modes"
   read_key || { mode=""; return; }
   case $key in
-    h | LEFT) herdr pane focus --pane "$pane" --direction left >/dev/null ;;
-    j | DOWN) herdr pane focus --pane "$pane" --direction down >/dev/null ;;
-    k | UP) herdr pane focus --pane "$pane" --direction up >/dev/null ;;
+    h | LEFT)  herdr pane focus --pane "$pane" --direction left >/dev/null ;;
+    j | DOWN)  herdr pane focus --pane "$pane" --direction down >/dev/null ;;
+    k | UP)    herdr pane focus --pane "$pane" --direction up >/dev/null ;;
     l | RIGHT) herdr pane focus --pane "$pane" --direction right >/dev/null ;;
-    $'\t') local t; t=$(pane_offset 1); [[ -n $t ]] && focus_pane_id "$t" ;;
+    $'\t') local t; t="$(pane_offset 1)"; [[ -n $t ]] && focus_pane_id "$t" ;;
     n) new_pane; mode="" ;;
     d) herdr pane split --pane "$pane" --direction down --focus >/dev/null; mode="" ;;
     r) herdr pane split --pane "$pane" --direction right --focus >/dev/null; mode="" ;;
@@ -231,20 +195,18 @@ mode_tab() {
   draw TAB "←↓↑→/hjkl switch │ 1-9 go to │ n new │ x close │ r rename │ b break pane │ [ ] break left/right │ p m o modes"
   read_key || { mode=""; return; }
   local t
-  # Switching tabs always closes the popup, unlike zellij's sticky tab
-  # mode: once a still-running popup switches tabs, Herdr 0.9 keeps placing
-  # every later popup on the old tab, out of sight.
+  # Switching tabs closes the popup: Herdr 0.9 anchors later popups to the old tab otherwise.
   case $key in
-    h | k | LEFT | UP) t=$(tab_offset -1); [[ -n $t ]] && herdr tab focus "$t" >/dev/null; mode="" ;;
-    j | l | RIGHT | DOWN) t=$(tab_offset 1); [[ -n $t ]] && herdr tab focus "$t" >/dev/null; mode="" ;;
+    h | k | LEFT | UP)   t="$(tab_offset -1)"; [[ -n $t ]] && herdr tab focus "$t" >/dev/null; mode="" ;;
+    j | l | RIGHT | DOWN) t="$(tab_offset 1)";  [[ -n $t ]] && herdr tab focus "$t" >/dev/null; mode="" ;;
     [1-9])
-      t=$(herdr tab list --workspace "$ws" | jq -r --argjson n "$key" '.result.tabs[] | select(.number == $n) | .tab_id')
+      t="$(herdr tab list --workspace "$ws" | jq -r --argjson n "$key" '.result.tabs[] | select(.number == $n) | .tab_id')"
       [[ -n $t ]] && herdr tab focus "$t" >/dev/null
       mode=""
       ;;
     n) herdr tab create --workspace "$ws" --focus >/dev/null; mode="" ;;
     x) herdr tab close "$tab" >/dev/null; mode="" ;;
-    r) local name; name=$(prompt "Tab name:"); [[ -n $name ]] && herdr tab rename "$tab" "$name" >/dev/null; mode="" ;;
+    r) local name; name="$(prompt "Tab name:")"; [[ -n $name ]] && herdr tab rename "$tab" "$name" >/dev/null; mode="" ;;
     b) break_pane; mode="" ;;
     '[') break_pane -1; mode="" ;;
     ']') break_pane 1; mode="" ;;
@@ -260,16 +222,16 @@ mode_resize() {
   draw RESIZE "←↓↑→/hjkl increase │ HJKL decrease │ + = increase │ - decrease │ p t m o modes"
   read_key || { mode=""; return; }
   case $key in
-    h | LEFT) resize_toward left ;;
-    j | DOWN) resize_toward down ;;
-    k | UP) resize_toward up ;;
+    h | LEFT)  resize_toward left ;;
+    j | DOWN)  resize_toward down ;;
+    k | UP)    resize_toward up ;;
     l | RIGHT) resize_toward right ;;
     H) resize_decrease left ;;
     J) resize_decrease down ;;
     K) resize_decrease up ;;
     L) resize_decrease right ;;
     + | =) resize_all increase ;;
-    -) resize_all decrease ;;
+    -)     resize_all decrease ;;
     p) mode=pane ;; t) mode=tab ;; m) mode=move ;; o) mode=session ;;
     $'\x11') quit_session; mode="" ;;
     r | ESC | ENTER | $'\a') mode="" ;;
@@ -280,9 +242,9 @@ mode_move() {
   draw MOVE "←↓↑→/hjkl move pane │ n/Tab next │ p previous │ t r o modes"
   read_key || { mode=""; return; }
   case $key in
-    h | LEFT) swap_dir left ;;
-    j | DOWN) swap_dir down ;;
-    k | UP) swap_dir up ;;
+    h | LEFT)  swap_dir left ;;
+    j | DOWN)  swap_dir down ;;
+    k | UP)    swap_dir up ;;
     l | RIGHT) swap_dir right ;;
     n | $'\t') swap_offset 1 ;;
     p) swap_offset -1 ;;
@@ -292,10 +254,6 @@ mode_move() {
   esac
 }
 
-# zellij's session mode opens built-in UI (detach, session manager,
-# configuration, plugin manager) - Herdr only exposes its equivalents as
-# native keybindings, not through the API, so this mode can only point
-# at them.
 mode_session() {
   draw SESSION "detach → Ctrl g q │ sessions/workspaces → Ctrl g w │ goto agent → Ctrl g g │ settings → Ctrl g ,"
   read_key || { mode=""; return; }
@@ -310,21 +268,23 @@ mode_session() {
   esac
 }
 
-# ---------------------------------------------------------------- dispatch
+# ---------------------------------------------------------------------------
+# Dispatch
+# ---------------------------------------------------------------------------
 
 refresh
 case ${1:-} in
   focus-or-tab) focus_or_tab "${2:?direction}" ;;
-  new-pane) new_pane ;;
-  grow) resize_all increase ;;
-  shrink) resize_all decrease ;;
-  quit) quit_session ;;
+  new-pane)     new_pane ;;
+  grow)         resize_all increase ;;
+  shrink)       resize_all decrease ;;
+  quit)         quit_session ;;
   pane | tab | resize | move | session)
     stty -ixon 2>/dev/null # let Ctrl q reach us instead of XON
     mode=$1
     while [[ -n $mode ]]; do
       "mode_$mode"
-      refresh
+      if [[ -n $mode ]]; then refresh; fi
     done
     ;;
   *)

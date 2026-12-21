@@ -1,29 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-OMAWSL_ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=../install/lib.sh
-source "$OMAWSL_ROOT_DIR/install/lib.sh"
-# shellcheck source=omawsl-sub/theme.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/theme.sh"
-# shellcheck source=omawsl-sub/items.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/items.sh"
-# shellcheck source=omawsl-sub/migrate.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/migrate.sh"
-# shellcheck source=omawsl-sub/update.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/update.sh"
-# shellcheck source=omawsl-sub/uninstall.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/uninstall.sh"
-# shellcheck source=omawsl-sub/install.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/install.sh"
-# shellcheck source=omawsl-sub/doctor.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/doctor.sh"
-# shellcheck source=omawsl-sub/multiplexer.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/multiplexer.sh"
-# shellcheck source=omawsl-sub/notifications.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/notifications.sh"
-# shellcheck source=omawsl-sub/keys.sh
-source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/keys.sh"
+_omawsl_bin_dir="${BASH_SOURCE[0]%/*}"
+[[ "$_omawsl_bin_dir" == "${BASH_SOURCE[0]}" ]] && _omawsl_bin_dir="."
+OMAWSL_ROOT_DIR="$(cd "$_omawsl_bin_dir/.." && pwd)"
+unset _omawsl_bin_dir
 
 omawsl_usage() {
   cat <<'EOF'
@@ -54,41 +35,61 @@ Commands:
 EOF
 }
 
+# Lazy-loads only the requested subcommand module so `omawsl --help` and
+# lightweight commands avoid sourcing the entire codebase on every invocation.
 omawsl_main() {
   local cmd="${1:-}"
   case "$cmd" in
     theme)
       shift
+      # shellcheck source=omawsl-sub/theme.sh
+      source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/theme.sh"
       omawsl_theme_command "$@"
       ;;
     update)
       shift
+      # shellcheck source=omawsl-sub/update.sh
+      source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/update.sh"
       omawsl_update "$@"
       ;;
     migrate)
+      # shellcheck source=omawsl-sub/migrate.sh
+      source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/migrate.sh"
       omawsl_migrate
       ;;
     install)
       shift
+      # shellcheck source=omawsl-sub/install.sh
+      source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/install.sh"
       omawsl_install_command "$@"
       ;;
     uninstall)
       shift
+      # shellcheck source=omawsl-sub/uninstall.sh
+      source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/uninstall.sh"
       omawsl_uninstall_command "$@"
       ;;
     doctor)
+      # shellcheck source=omawsl-sub/doctor.sh
+      source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/doctor.sh"
       omawsl_doctor
       ;;
     multiplexer)
       shift
+      # shellcheck source=omawsl-sub/multiplexer.sh
+      source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/multiplexer.sh"
       omawsl_multiplexer_command "$@"
       ;;
     notifications)
       shift
+      # shellcheck source=omawsl-sub/notifications.sh
+      source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/notifications.sh"
       omawsl_notifications_command "$@"
       ;;
     keys)
       shift
+      # shellcheck source=omawsl-sub/keys.sh
+      source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/keys.sh"
       omawsl_keys_command "$@"
       ;;
     ""|-h|--help)

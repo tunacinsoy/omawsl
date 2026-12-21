@@ -1,26 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OMAWSL_ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+if [[ -z "${OMAWSL_ROOT_DIR:-}" ]]; then
+  _d="${BASH_SOURCE[0]%/*}"; [[ "$_d" == "${BASH_SOURCE[0]}" ]] && _d="."
+  OMAWSL_ROOT_DIR="$(cd "$_d/../.." && pwd)"; unset _d
+fi
 # shellcheck source=../../install/lib.sh
 source "$OMAWSL_ROOT_DIR/install/lib.sh"
 # shellcheck source=../../install/terminal/app-herdr.sh
 source "$OMAWSL_ROOT_DIR/install/terminal/app-herdr.sh"
 
-# omawsl_multiplexer_current
-# The saved choice as a slug - zellij when nothing was ever chosen,
-# matching configs/bashrc's own default.
 omawsl_multiplexer_current() {
   omawsl_multiplexer_slug "$(omawsl_load_choice OMAWSL_MULTIPLEXER)"
 }
 
-# omawsl_multiplexer_set <slug>
-# Makes <slug> what every new terminal opens. Herdr is installed (and its
-# config deployed) first, and the choice is only saved once that worked -
-# a blocked herdr.dev download on a corporate network leaves the previous
-# choice in place instead of a choice bashrc would silently ignore.
-# Nothing changes for the terminal this runs in.
+# Installs Herdr and deploys its config before persisting the choice so a
+# failed download leaves the previous multiplexer untouched.
 omawsl_multiplexer_set() {
   local slug="$1"
   case "$slug" in
@@ -37,8 +32,10 @@ omawsl_multiplexer_set() {
       return 1
       ;;
   esac
+
   omawsl_save_choice OMAWSL_MULTIPLEXER "$slug"
   echo "omawsl: new terminals will open $slug - open a new terminal to switch."
+
   local autostart_line
   if [[ "$slug" == herdr ]] && autostart_line="$(omawsl_bashrc_zellij_autostart_line)"; then
     echo "omawsl: ~/.bashrc:$autostart_line starts zellij by itself - delete that line so new terminals open Herdr."
@@ -48,9 +45,6 @@ omawsl_multiplexer_set() {
   fi
 }
 
-# omawsl_multiplexer_command [slug]
-# Entry point for `bin/omawsl multiplexer [zellij|herdr]`. With no
-# argument, asks via gum; cancelling the picker changes nothing.
 omawsl_multiplexer_command() {
   local input="${1:-}"
   if [[ -z "$input" ]]; then
