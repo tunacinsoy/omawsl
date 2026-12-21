@@ -39,7 +39,9 @@ omawsl_pending_migrations() {
   last="$(omawsl_last_migrated_timestamp)"
   while IFS= read -r ts; do
     [[ -n "$ts" ]] || continue
-    (( ts > last )) && printf '%s\n' "$ts"
+    if (( ts > last )); then
+      printf '%s\n' "$ts"
+    fi
   done < <(omawsl_migration_timestamps)
 }
 

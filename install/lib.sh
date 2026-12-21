@@ -129,6 +129,7 @@ omawsl_is_wsl2() {
 
 # Checks PATH and `docker info`: Docker Desktop installs a shim that exits
 # non-zero when WSL integration is disabled for this distro.
+# predicate
 omawsl_docker_reachable() {
   command -v docker &>/dev/null && docker info &>/dev/null
 }
@@ -154,7 +155,8 @@ omawsl_os_release_field() {
       break
     fi
   done < "$file"
-  [[ -n "$val" ]] && printf '%s\n' "$val"
+  [[ -n "$val" ]] || return 1
+  printf '%s\n' "$val"
 }
 
 # omawsl_ubuntu_codename [file]

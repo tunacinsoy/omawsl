@@ -213,7 +213,7 @@ _install_with_feature_branch() {
   [[ "$output" == *"couldn't fetch 'feat/not-pushed'"* ]]
 }
 
-@test "after pulling, omawsl update hands the remaining steps to the pulled bin/omawsl" {
+@test "after pulling, omawsl update hands the remaining steps to the pulled bin/omawsl, which git ships without +x" {
   _install_with_feature_branch
   # The feature branch ships a bin/omawsl that records how it was started.
   git -C "$SEED" checkout -q feat/xyz
@@ -222,7 +222,8 @@ _install_with_feature_branch() {
 #!/usr/bin/env bash
 echo "pulled-omawsl $* after_pull=${OMAWSL_UPDATE_AFTER_PULL:-}" >> "$STUB_LOG"
 SH
-  chmod +x "$SEED/bin/omawsl"
+  # No chmod +x: git tracks bin/omawsl as 100644, so real checkouts can't
+  # rely on the executable bit.
   git -C "$SEED" add bin/omawsl
   git -C "$SEED" commit -q -m "ship bin/omawsl"
   git -C "$SEED" push -q origin feat/xyz

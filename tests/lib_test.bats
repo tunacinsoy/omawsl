@@ -335,3 +335,17 @@ NPM_OUTPUT
   [ "$output" = "1.2.3" ]
   [ "$(grep -c '^curl ' "$STUB_LOG")" -eq 1 ]
 }
+
+@test "omawsl_os_release_field returns 1 with no output when the field is missing" {
+  printf 'ID=ubuntu\nVERSION_ID="26.04"\n' > "$BATS_TEST_TMPDIR/os-release"
+  run omawsl_os_release_field VERSION_CODENAME "$BATS_TEST_TMPDIR/os-release"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+}
+
+@test "omawsl_os_release_field prints a quoted field without its quotes" {
+  printf 'ID=ubuntu\nVERSION_ID="26.04"\n' > "$BATS_TEST_TMPDIR/os-release"
+  run omawsl_os_release_field VERSION_ID "$BATS_TEST_TMPDIR/os-release"
+  [ "$status" -eq 0 ]
+  [ "$output" = "26.04" ]
+}
