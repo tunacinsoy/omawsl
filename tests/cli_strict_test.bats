@@ -154,7 +154,7 @@ fake_migrations() {
 
 # --- update ----------------------------------------------------------------
 
-@test "omawsl update pulls from origin and finishes" {
+@test "omawsl update pulls from origin and finishes on the pulled code" {
   local origin="$BATS_TEST_TMPDIR/origin.git" seed="$BATS_TEST_TMPDIR/seed"
   export GIT_AUTHOR_NAME=tester GIT_AUTHOR_EMAIL=tester@example.invalid
   export GIT_COMMITTER_NAME=tester GIT_COMMITTER_EMAIL=tester@example.invalid
@@ -169,7 +169,9 @@ fake_migrations() {
   export OMAWSL_HOME="$BATS_TEST_TMPDIR/home-repo"
   git clone -q "$origin" "$OMAWSL_HOME"
   echo "pulled" > "$seed/PULLED"
-  git -C "$seed" add PULLED
+  # The pulled code says so, to tell its post-pull steps from this process's.
+  sed -i 's/update complete\./update complete (pulled code)./' "$seed/bin/omawsl-sub/update.sh"
+  git -C "$seed" add PULLED bin/omawsl-sub/update.sh
   git -C "$seed" commit -q -m next
   git -C "$seed" push -q origin master
 
@@ -182,7 +184,7 @@ fake_migrations() {
   run omawsl update
   [ "$status" -eq 0 ]
   [ -f "$OMAWSL_HOME/PULLED" ]
-  [[ "$output" == *"update complete"* ]]
+  [[ "$output" == *"update complete (pulled code)."* ]]
 }
 
 # --- top level -------------------------------------------------------------

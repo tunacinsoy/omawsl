@@ -72,8 +72,10 @@ omawsl_update() {
     return 1
   fi
 
-  if [[ -x "$home_dir/bin/omawsl" ]]; then
-    OMAWSL_UPDATE_AFTER_PULL=1 exec "$home_dir/bin/omawsl" update
+  # Through `bash`, not the file's own +x: git tracks bin/omawsl as 100644,
+  # so a real checkout's copy isn't executable (same as ~/.local/bin/omawsl).
+  if [[ -f "$home_dir/bin/omawsl" ]]; then
+    OMAWSL_UPDATE_AFTER_PULL=1 exec bash "$home_dir/bin/omawsl" update
   fi
   omawsl_update_after_pull "$home_dir"
 }
