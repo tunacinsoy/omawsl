@@ -18,6 +18,9 @@ setup() {
   stub_command_output_for curl "api.github.com/repos/jesseduffield/lazygit" '{"tag_name": "v9.9.9"}'
   stub_command_output_for curl "api.github.com/repos/jesseduffield/lazydocker" '{"tag_name": "v8.8.8"}'
   stub_command tar
+  # The release URLs below are the amd64 ones: pin the arch so they hold on
+  # an arm64 host (an Apple Silicon Mac running tests/run) too.
+  stub_command_output_for dpkg "--print-architecture" amd64
   stub_hide_command lazydocker zellij lazygit fastfetch starship
 }
 

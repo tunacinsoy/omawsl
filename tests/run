@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# tests/run [bats args...]
+# Runs the bats suite (tests/*.bats) in an Ubuntu 26.04 container, so it
+# behaves the same on macOS, Windows or Linux: the host needs only Docker.
+# CI runs this same script (.github/workflows/tests.yml). With no args it
+# runs `bats tests/`; any args go to bats unchanged, e.g.
+#   tests/run tests/lib_test.bats
+#   tests/run --filter 'ruleset' tests/
+# The checkout is mounted read-only and copied into the container without
+# its .git (a worktree's .git points at a host path), so a run never writes
+# into it.
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+image=omawsl-tests
+
+docker build -q -t "$image" -f "$root/tests/Dockerfile" "$root/tests" > /dev/null
+
+tty=()
+[[ -t 1 ]] && tty=(-t)
+(( $# )) || set -- tests/
+exec docker run --rm ${tty[@]+"${tty[@]}"} -v "$root:/src:ro" "$image" \
+  bash -c 'mkdir ~/omawsl && tar -C /src --exclude=./.git -cf - . | tar -C ~/omawsl -xf - && cd ~/omawsl && exec bats "$@"' _ "$@"

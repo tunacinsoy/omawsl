@@ -24,6 +24,12 @@ setup() {
   stub_command gem
   stub_command tar
   stub_command gh
+  # Pretend to be the machine omawsl targets (WSL2, amd64), so the
+  # end-to-end run passes check-version.sh and picks the amd64 release
+  # downloads on any host, including the tests/run container.
+  stub_command_output_for uname "-r" "6.18.33.2-microsoft-standard-WSL2"
+  stub_command_output_for uname "-m" "x86_64"
+  stub_command_output_for dpkg "--print-architecture" amd64
   # The real Windows side stays out of reach through tests/helpers/stubs.bash
   # (see omawsl_cli_test.bats's setup).
   stub_hide_command docker terraform az gcloud aws lazydocker zellij lazygit fastfetch starship code cursor claude codex agy opencode copilot herdr

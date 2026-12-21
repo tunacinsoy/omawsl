@@ -132,6 +132,6 @@ omawsl_uninstall_command() {
     echo "Usage: omawsl uninstall <name>" >&2
     return 1
   fi
-  omawsl_uninstall_dispatch "$slug"
+  omawsl_uninstall_dispatch "$slug" || return
   omawsl_uninstall_deselect "$slug"
 }
