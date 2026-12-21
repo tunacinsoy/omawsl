@@ -1,45 +1,33 @@
 #!/usr/bin/env bash
-# GitHub Copilot CLI hook behind `omawsl notifications`: the same sounds
-# as bin/omawsl-claude-notify, for Copilot sessions in Herdr - for
-# machines where Copilot is the only agent allowed.
+# GitHub Copilot CLI hook behind `omawsl notifications`: plays the same sounds
+# as omawsl-claude-notify for Copilot sessions in Herdr. Always exits 0.
 #
-#   omawsl-copilot-notify stop|notify   (hook JSON on stdin)
-#
-# stop runs on agentStop, which fires only when the main agent finishes a
-# turn - subagents have their own subagentStop, never hooked, so a subagent
-# finishing doesn't alert. Only a turn that ended normally alerts
-# (stopReason end_turn, or none at all from an older Copilot), so a turn
-# cut short with any other stopReason stays quiet. notify runs on every
-# Copilot notification and alerts only for a permission prompt or a
-# question. Unlike Claude's Stop, agentStop doesn't say whether a
-# background shell is still running.
-#
-# Installed as ~/.copilot/hooks/omawsl.json by omawsl_copilot_hooks_install.
-# Always exits 0 - a hook must never get in Copilot's way.
+# Usage: omawsl-copilot-notify stop|notify   (hook JSON on stdin)
 set -uo pipefail
 
 event="${1:-}"
-ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+[[ "$event" == stop || "$event" == notify ]] || exit 0
+
+_script="${BASH_SOURCE[0]}"
+[[ -L "$_script" ]] && _script="$(readlink -f "$_script")"
+ROOT="$(cd "${_script%/*}/.." && pwd)"
+unset _script
+
 # shellcheck source=omawsl-agent-alert.sh
 source "$ROOT/bin/omawsl-agent-alert.sh"
 omawsl_agent_alert_start
 
 case "$event" in
   stop)
-    case "$(field .stopReason)" in
-      end_turn|"") ;;
-      *) exit 0 ;;
-    esac
-    kind=done
+    jq -e 'type == "object" and ((.stopReason // "") | . == "" or . == "end_turn")' \
+      <<< "$input" >/dev/null 2>&1 || exit 0
+    kind="done"
     ;;
   notify)
-    case "$(field .notification_type)" in
-      permission_prompt|elicitation_dialog) ;;
-      *) exit 0 ;;
-    esac
-    kind=request
+    jq -e 'type == "object" and ((.notification_type // "") | . == "permission_prompt" or . == "elicitation_dialog")' \
+      <<< "$input" >/dev/null 2>&1 || exit 0
+    kind="request"
     ;;
-  *) exit 0 ;;
 esac
 
 omawsl_agent_alert "$kind"

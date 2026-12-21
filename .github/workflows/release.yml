@@ -1,0 +1,51 @@
+# Every merge to master is a release when its PR title says it changes what
+# users get: feat bumps the minor, fix/perf/revert the patch, a ! the major
+# (.github/scripts/release.sh). The notes are the PR's "## Release notes"
+# section. One at a time, so two quick merges get consecutive versions.
+name: release
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [master]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.event.pull_request.merged == true
+    # On the job, not the workflow: a PR closed unmerged skips the job and
+    # so never takes the queue's one pending slot from a merged one.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+      - name: Tag and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          source .github/scripts/release.sh
+          bump=$(omawsl_release_bump "$TITLE")
+          if [ "$bump" = none ]; then
+            echo "No release: $TITLE"
+            exit 0
+          fi
+          last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+          next=$(omawsl_release_next "${last:-v0.0.0}" "$bump")
+          {
+            omawsl_release_notes "$BODY"
+            echo
+            echo "(#$NUMBER)"
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$next" --target "$SHA" --title "omawsl ${next#v}" --notes-file "$RUNNER_TEMP/notes.md"
+          echo "Released $next: $TITLE" >> "$GITHUB_STEP_SUMMARY"

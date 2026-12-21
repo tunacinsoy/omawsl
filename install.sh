@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-OMAWSL_ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_omawsl_dir="${BASH_SOURCE[0]%/*}"
+[[ "$_omawsl_dir" == "${BASH_SOURCE[0]}" ]] && _omawsl_dir="."
+OMAWSL_ROOT_DIR="$(cd "$_omawsl_dir" && pwd)"
+unset _omawsl_dir
 
 # shellcheck source=install/lib.sh
 source "$OMAWSL_ROOT_DIR/install/lib.sh"
@@ -18,18 +21,10 @@ source "$OMAWSL_ROOT_DIR/install/terminal.sh"
 
 omawsl_install() {
   omawsl_check_version
-
-  # Bootstrap gum before any prompt needs it - must happen before
-  # first-run-choices.sh, not as part of terminal.sh's later pass (which
-  # would be too late for the prompts below). Sourced above; called
-  # explicitly here since every install/terminal/*.sh script only auto-runs
-  # when executed directly, not when sourced.
   omawsl_install_gum
-
   omawsl_first_run_choices
   omawsl_windows_prereq_checklist
   omawsl_run_terminal_scripts
-
   omawsl_write_version_state "$OMAWSL_ROOT_DIR"
 
   echo

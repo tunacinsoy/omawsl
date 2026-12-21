@@ -2,6 +2,10 @@
 
 <!-- What this PR changes and why. -->
 
+## Release notes
+
+<!-- What users get, in 1-4 short bullets. Copied into the GitHub release when this merges. feat:/fix:/perf:/revert: PRs need it; docs:/ci:/chore: and the rest can leave it empty. -->
+
 ## Corporate machine
 
 <!--
