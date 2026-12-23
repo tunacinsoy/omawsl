@@ -11,7 +11,7 @@ source "$OMAWSL_ROOT_DIR/install/lib.sh"
 source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/migrate.sh"
 
 # Pulls latest omawsl (optionally switching branches via --ref), runs pending
-# migrations, and offers updates for orphan tools. After the pull it re-execs
+# migrations, and offers updates for tools and languages. After the pull it re-execs
 # the freshly pulled bin/omawsl for the remaining steps: this process still
 # has the pre-pull lib.sh loaded (and lib.sh's load guard stops a re-source),
 # so newly pulled scripts sourced from here could call helpers it lacks.
@@ -81,12 +81,12 @@ omawsl_update() {
 }
 
 # omawsl_update_after_pull <home_dir>
-# The post-pull steps: migrations, orphan-tool updates, reminders.
+# The post-pull steps: migrations, the update picker, reminders.
 omawsl_update_after_pull() {
   local home_dir="$1"
 
   if ! omawsl_migrate; then
-    echo "omawsl: warning - migrate step failed; continuing with orphan-tool updates." >&2
+    echo "omawsl: warning - migrate step failed; continuing with tool and language updates." >&2
   fi
 
   echo "omawsl: update complete."
@@ -97,7 +97,7 @@ omawsl_update_after_pull() {
   fi
   omawsl_orphan_tools_update
 
-  echo "omawsl: languages/cloud tools -> mise upgrade, or 'omawsl install language <x>'. System packages -> sudo apt upgrade. Full breakdown: docs/updating.md."
+  echo "omawsl: system packages, Terraform, Azure CLI and GCP CLI -> sudo apt upgrade. Full breakdown: docs/updating.md."
 
   local testing
   if testing="$(omawsl_testing_branch "$home_dir")"; then

@@ -146,9 +146,8 @@
       bin/omawsl update
       ```
       Say: "This is safe to run any time after today — it pulls the latest omawsl itself,
-      then separately tells you about the other three update paths: your mise-managed
-      languages, apt packages, and the handful of tools like lazydocker and the AI CLIs that
-      have no updater of their own. Nothing here needs an IT ticket."
+      then lists which of your languages and tools are outdated. Nothing is pre-ticked, and
+      only what I tick is updated. apt packages stay with apt. Nothing here needs an IT ticket."
       ⭐ Why this matters: omawsl is a full CLI you keep using, not a one-shot install script.
 
 - [ ] **19. Close.**
