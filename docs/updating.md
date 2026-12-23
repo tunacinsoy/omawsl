@@ -1,7 +1,25 @@
 # Updating what omawsl installed
 
-`omawsl update` pulls the latest omawsl and runs any pending migrations - but not everything
-omawsl installs is updated the same way. Five groups, five answers:
+`omawsl update` pulls the latest omawsl, runs any pending migrations, then shows one list of the
+tools and languages that are outdated. Nothing in the list is ticked, and only what you tick is
+updated: a new release can be compromised, so each update is your choice. Packages from `apt`
+are updated with `apt`.
+
+## The list
+
+```
+12 up to date. Pick what to update:
+  • Zellij           0.43.1 → 0.44.0
+  • Antigravity CLI  1.4.0 → latest unknown
+  • Python           3.13.1 → 3.14.2
+```
+
+- `x` or Tab ticks a row, Enter confirms. Enter with nothing ticked, or Esc, updates nothing.
+- What's already current is only counted. If nothing is outdated, there's no list.
+- `latest unknown` means the latest version couldn't be looked up, for example because GitHub
+  didn't answer. Antigravity CLI publishes no version to check, so it always says this. Ticking
+  the row installs the latest release.
+- Without a terminal (in a script), nothing is updated: it prints which updates are waiting.
 
 ## omawsl itself
 
@@ -14,9 +32,17 @@ test it before merging - see [`testing-changes.md`](testing-changes.md).
 ## Language runtimes
 
 Ruby, Node.js, Go, PHP, Python, Elixir, Rust, Java - all managed by [mise](https://mise.jdx.dev).
-Terraform - apt-managed, not mise. Either run `mise upgrade` (languages) or `sudo apt upgrade`
-(Terraform) yourself, or re-run `omawsl install language <name>` (e.g. `omawsl install language
-go`), which re-installs/re-pins to the latest release the same way the first install did.
+The ones you installed through omawsl are in the `omawsl update` list, and each one you tick
+gets `mise upgrade <language>`. Good to know:
+
+- If you pinned a version in mise's global config (e.g. `python = "3.13"`), the list only offers
+  updates within it.
+- Elixir runs on Erlang, which has its own row.
+- Ticking Ruby also installs the latest Rails, because gems belong to one Ruby version. Other
+  packages you installed globally with `gem`, `npm` or `pip` have to be reinstalled after an
+  upgrade.
+
+Terraform is apt-managed, not mise. Run `sudo apt upgrade` yourself.
 
 ## Cloud CLIs
 
@@ -35,12 +61,11 @@ for anything else on the system.
 their own update lifecycle on Windows (VS Code's built-in updater, Cursor's own auto-update),
 the same way omawsl never auto-installs them in the first place.
 
-## The rest: `omawsl update`
+## The rest
 
 Ten tools have no update command of their own - no apt package, no mise tool, nothing to
 run yourself. `omawsl update` checks each one that's currently installed against its real
-latest release, then offers a picker (pre-checked for anything outdated) to bring them
-current:
+latest release, and puts the outdated ones in the list:
 
 - Zellij
 - LazyDocker
@@ -52,9 +77,6 @@ current:
 - GitHub Copilot CLI
 - AWS CLI
 - Herdr
-
-If everything here is already confirmed up to date, `omawsl update` says so and skips the
-picker - there's nothing for it to offer.
 
 Updating Herdr while it's running also moves your session to the new version
 (`herdr server live-handoff`). Your panes and agents keep running. If that step fails,

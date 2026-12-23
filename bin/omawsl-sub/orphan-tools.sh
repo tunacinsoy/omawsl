@@ -31,6 +31,8 @@ source "$OMAWSL_ROOT_DIR/install/terminal/app-gh-copilot.sh"
 source "$OMAWSL_ROOT_DIR/install/terminal/app-herdr.sh"
 # shellcheck source=../../install/terminal/cloud-clis.sh
 source "$OMAWSL_ROOT_DIR/install/terminal/cloud-clis.sh"
+# shellcheck source=language-updates.sh
+source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/language-updates.sh"
 
 # ---------------------------------------------------------------------------
 # Declarative registry for "orphan" tools (no apt/mise native updater)
@@ -161,7 +163,7 @@ omawsl_orphan_tool_version_latest() {
 }
 
 # ---------------------------------------------------------------------------
-# Parallel version check with shared deadline & live TTY rendering
+# Parallel version check with shared deadline
 # ---------------------------------------------------------------------------
 
 # Polls a background PID (rather than external `timeout`) so exported bash
@@ -212,69 +214,6 @@ omawsl_orphan_tools_check_versions() {
   done
 }
 
-_omawsl_orphan_format_with_label() {
-  local label="$1" installed="$2" latest="$3" status
-  if [[ -z "$latest" ]]; then
-    status="unknown"
-  elif [[ "$installed" == "$latest" ]]; then
-    status="up to date"
-  else
-    status="update available"
-  fi
-  printf '%-22s current: %-10s latest: %-10s (%s)' \
-    "$label" "${installed:-unknown}" "${latest:-unknown}" "$status"
-}
-
-omawsl_orphan_tools_format_line() {
-  local slug="$1" installed="$2" latest="$3" label
-  label="$(omawsl_orphan_tool_label "$slug")"
-  _omawsl_orphan_format_with_label "$label" "$installed" "$latest"
-}
-
-omawsl_orphan_tools_live_check() {
-  local tmp_dir="$1" timeout_seconds="$2"; shift 2
-  local -a slugs=("$@")
-  local -A labels=()
-  local slug installed latest
-
-  # Cache labels and terminal control codes once instead of forking per frame.
-  local cuu el
-  cuu="$(tput cuu "${#slugs[@]}" 2>/dev/null || true)"
-  el="$(tput el 2>/dev/null || true)"
-
-  for slug in "${slugs[@]}"; do
-    labels["$slug"]="$(omawsl_orphan_tool_label "$slug")"
-    printf '%-22s checking...\n' "${labels[$slug]}"
-  done
-
-  omawsl_orphan_tools_check_versions "$tmp_dir" "$timeout_seconds" "${slugs[@]}" &
-  local runner_pid=$!
-
-  while kill -0 "$runner_pid" 2>/dev/null; do
-    sleep 0.2
-    printf '%s' "$cuu"
-    for slug in "${slugs[@]}"; do
-      printf '%s' "$el"
-      if [[ -f "$tmp_dir/$slug.result" ]]; then
-        IFS=$'\t' read -r installed latest < "$tmp_dir/$slug.result"
-        _omawsl_orphan_format_with_label "${labels[$slug]}" "$installed" "$latest"
-        printf '\n'
-      else
-        printf '%-22s checking...\n' "${labels[$slug]}"
-      fi
-    done
-  done
-  wait "$runner_pid" 2>/dev/null || true
-
-  printf '%s' "$cuu"
-  for slug in "${slugs[@]}"; do
-    printf '%s' "$el"
-    IFS=$'\t' read -r installed latest < "$tmp_dir/$slug.result"
-    _omawsl_orphan_format_with_label "${labels[$slug]}" "$installed" "$latest"
-    printf '\n'
-  done
-}
-
 # ---------------------------------------------------------------------------
 # Update application & interactive picker
 # ---------------------------------------------------------------------------
@@ -310,76 +249,155 @@ omawsl_orphan_tools_installed_slugs() {
   return 0
 }
 
+# The picker reads keys from stdin and draws on stderr.
+# predicate
+omawsl_update_has_tty() {
+  [[ -t 0 && -t 2 ]]
+}
+
+# omawsl_update_format_row <width> <label> <current> <latest>
+omawsl_update_format_row() {
+  printf '%-*s  %s → %s\n' "$1" "$2" "${3:-unknown}" "${4:-latest unknown}"
+}
+
+# _omawsl_join_labels <label...> - "A, B, C"
+_omawsl_join_labels() {
+  local joined
+  joined="$(omawsl_join_csv "$@")"
+  printf '%s\n' "${joined//,/, }"
+}
+
+# Offers every outdated tool and language in one list, nothing ticked: a new
+# release can be compromised, so each update is the user's own choice. Tools
+# whose latest version can't be looked up are listed too, or they could never
+# be updated from here. (Name kept: an `omawsl update` started on older code
+# calls it.)
 omawsl_orphan_tools_update() {
   local -a slugs=()
   local slug
   for slug in "${OMAWSL_ORPHAN_SLUGS[@]}"; do
-    omawsl_orphan_tool_installed "$slug" && slugs+=("$slug")
-  done
-
-  # Starship is always expected; surface it for recovery if missing.
-  if ! omawsl_orphan_tool_installed starship; then
-    slugs+=(starship)
-  fi
-
-  if [[ "${#slugs[@]}" -eq 0 ]]; then
-    echo "omawsl: no orphan tools installed - nothing to check."
-    return 0
-  fi
-
-  local tmp_dir
-  tmp_dir="$(mktemp -d)"
-  if [[ -t 1 ]]; then
-    omawsl_orphan_tools_live_check "$tmp_dir" 5 "${slugs[@]}"
-  else
-    omawsl_orphan_tools_check_versions "$tmp_dir" 5 "${slugs[@]}"
-  fi
-
-  local any_available=0 any_unknown=0
-  local -a options=() selected=()
-  local -A line_to_slug=()
-  local installed latest line
-  for slug in "${slugs[@]}"; do
-    IFS=$'\t' read -r installed latest < "$tmp_dir/$slug.result"
-    line="$(omawsl_orphan_tools_format_line "$slug" "$installed" "$latest")"
-    options+=("$line")
-    line_to_slug["$line"]="$slug"
-    if [[ -z "$latest" ]]; then
-      any_unknown=1
-    elif [[ "$installed" != "$latest" ]]; then
-      any_available=1
-      selected+=("$line")
+    # Starship is always expected; surface it for recovery if missing.
+    if [[ "$slug" == starship ]] || omawsl_orphan_tool_installed "$slug"; then
+      slugs+=("$slug")
     fi
   done
+
+  echo "omawsl: checking for updates..."
+  local tmp_dir languages_pid
+  tmp_dir="$(mktemp -d)"
+  omawsl_language_tools_check "$tmp_dir/languages" &
+  languages_pid=$!
+  omawsl_orphan_tools_check_versions "$tmp_dir" 5 "${slugs[@]}"
+  # mise asks one server per language, so it gets longer than the tools.
+  omawsl_orphan_wait_with_timeout "$languages_pid" 15 || true
+
+  # Row keys are "tool:<slug>" and "language:<mise tool>", in display order.
+  local -a keys=() waiting=() unknown=()
+  local -A labels=() currents=() latests=()
+  local up_to_date=0 languages_checked=1 installed latest tool key
+  for slug in "${slugs[@]}"; do
+    IFS= read -r latest < "$tmp_dir/$slug.result"
+    installed="${latest%%$'\t'*}"
+    latest="${latest#*$'\t'}"
+    if [[ -n "$latest" && "$installed" == "$latest" ]]; then
+      up_to_date=$((up_to_date + 1))
+      continue
+    fi
+    if [[ -z "$installed" ]] && ! omawsl_orphan_tool_installed "$slug"; then
+      installed="not installed"
+    fi
+    key="tool:$slug"
+    keys+=("$key")
+    labels["$key"]="$(omawsl_orphan_tool_label "$slug")"
+    currents["$key"]="$installed"
+    latests["$key"]="$latest"
+    if [[ -n "$latest" ]]; then
+      waiting+=("${labels[$key]}")
+    else
+      unknown+=("${labels[$key]}")
+    fi
+  done
+
+  if [[ -f "$tmp_dir/languages" ]]; then
+    while IFS=$'\t' read -r tool installed latest; do
+      if [[ -z "$latest" ]]; then
+        up_to_date=$((up_to_date + 1))
+        continue
+      fi
+      key="language:$tool"
+      keys+=("$key")
+      labels["$key"]="$(omawsl_language_tool_label "$tool")"
+      currents["$key"]="$installed"
+      latests["$key"]="$latest"
+      waiting+=("${labels[$key]}")
+    done < "$tmp_dir/languages"
+  else
+    languages_checked=0
+    echo "omawsl: couldn't check your languages for updates."
+  fi
   rm -rf "$tmp_dir"
 
-  if [[ "$any_available" -eq 0 && "$any_unknown" -eq 0 ]]; then
-    echo "omawsl: everything is already up to date."
+  if [[ "${#keys[@]}" -eq 0 ]]; then
+    if [[ "$languages_checked" -eq 1 ]]; then
+      echo "omawsl: everything is already up to date."
+    else
+      echo "omawsl: $up_to_date up to date."
+    fi
     return 0
   fi
 
-  local preselected=""
-  if [[ "${#selected[@]}" -gt 0 ]]; then
-    preselected="$(omawsl_join_csv "${selected[@]}")"
+  if ! omawsl_update_has_tty; then
+    if [[ "${#unknown[@]}" -gt 0 ]]; then
+      echo "omawsl: couldn't look up the latest version of: $(_omawsl_join_labels "${unknown[@]}")."
+    fi
+    if [[ "${#waiting[@]}" -gt 0 ]]; then
+      echo "omawsl: updates waiting: $(_omawsl_join_labels "${waiting[@]}"). Run 'omawsl update' in a terminal to pick them."
+    fi
+    return 0
   fi
 
-  local picked
-  picked="$(gum choose --no-limit --selected "$preselected" \
-    --header "Update orphan tools (no native updater of their own)" "${options[@]}")" || picked=""
-  [[ -n "$picked" ]] || return 0
+  local width=0 row
+  for key in "${keys[@]}"; do
+    (( ${#labels[$key]} <= width )) || width=${#labels[$key]}
+  done
+  local -a options=()
+  local -A row_keys=()
+  for key in "${keys[@]}"; do
+    row="$(omawsl_update_format_row "$width" "${labels[$key]}" "${currents[$key]}" "${latests[$key]}")"
+    options+=("$row")
+    row_keys["$row"]="$key"
+  done
 
-  local chosen_line
-  while IFS= read -r chosen_line; do
-    [[ -n "$chosen_line" ]] || continue
-    if [[ -n "${line_to_slug[$chosen_line]+x}" ]]; then
-      omawsl_orphan_tool_apply_update "${line_to_slug[$chosen_line]}"
-    else
-      for slug in "${slugs[@]}"; do
-        if [[ "$chosen_line" == "$(omawsl_orphan_tool_label "$slug")"* ]]; then
-          omawsl_orphan_tool_apply_update "$slug"
-          break
-        fi
-      done
-    fi
+  local header="Pick what to update:" picked status=0
+  [[ "$up_to_date" -eq 0 ]] || header="$up_to_date up to date. $header"
+  picked="$(gum choose --no-limit --header "$header" "${options[@]}")" || status=$?
+  case "$status" in
+    0) ;;
+    1|130) picked="" ;; # Esc, Ctrl-C
+    *)
+      echo "omawsl: couldn't show the update list (gum exited $status) - nothing was updated." >&2
+      return 0
+      ;;
+  esac
+
+  local -A ticked=()
+  while IFS= read -r row; do
+    [[ -n "$row" && -n "${row_keys[$row]+x}" ]] || continue
+    ticked["${row_keys[$row]}"]=1
   done <<< "$picked"
+
+  local -a left=()
+  for key in "${keys[@]}"; do
+    if [[ -z "${ticked[$key]+x}" ]]; then
+      left+=("${labels[$key]}")
+      continue
+    fi
+    case "$key" in
+      tool:*)     omawsl_orphan_tool_apply_update "${key#tool:}" ;;
+      language:*) omawsl_language_tool_apply_update "${key#language:}" ;;
+    esac
+  done
+  if [[ "${#left[@]}" -gt 0 ]]; then
+    echo "omawsl: left as is: $(_omawsl_join_labels "${left[@]}")."
+  fi
 }
