@@ -16,7 +16,7 @@ Pick what to update:
 ```
 
 - `x` or Tab ticks a row, Enter confirms. Enter with nothing ticked, or Esc, updates nothing.
-- What's already current is only counted. If nothing is outdated, there's no list.
+- What's already current is only counted; `omawsl doctor` shows the installed versions. If nothing is outdated, there's no list.
 - `latest unknown` means the latest version couldn't be looked up, for example because GitHub
   didn't answer. Antigravity CLI publishes no version to check, so it always says this. Ticking
   the row installs the latest release.

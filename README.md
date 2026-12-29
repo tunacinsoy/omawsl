@@ -86,7 +86,7 @@ curl -fsSL https://raw.githubusercontent.com/tunacinsoy/omawsl/master/boot.sh | 
   <tr><td><code>omawsl install</code></td><td>Add something you skipped</td></tr>
   <tr><td><code>omawsl keys</code></td><td>Forgot a shortcut? Look it up (<a href="docs/keys.md">all keys</a>)</td></tr>
   <tr><td><code>omawsl multiplexer</code></td><td>Switch between zellij and <a href="docs/herdr.md">Herdr</a></td></tr>
-  <tr><td><code>omawsl doctor</code></td><td>Check that everything's healthy</td></tr>
+  <tr><td><code>omawsl doctor</code></td><td>Check that everything's healthy, and which versions you have</td></tr>
 </table>
 
 <sub>Run <code>omawsl</code> with no arguments for the full list.</sub>
