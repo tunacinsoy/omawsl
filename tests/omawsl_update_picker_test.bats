@@ -204,18 +204,45 @@ PYTHON_GO_OUTDATED='{"python":{"name":"python","current":"3.13.1","latest":"3.14
   [[ "$(stub_calls)" == *"mise upgrade ruby "*"mise exec -- gem install rails --no-document"* ]]
 }
 
-@test "a Node.js upgrade that takes Codex with it puts the same Codex version back" {
+# npm_cli <bin> <gone|stays> - a wrapper at 0.5.0 that does or doesn't
+# survive `mise upgrade node`.
+npm_cli() {
+  cat > "$HOME/.local/bin/$1" <<SH
+#!/usr/bin/env bash
+if [[ "$2" == gone ]] && grep -q '^mise upgrade node' "\$STUB_LOG"; then exit 127; fi
+echo "$1 0.5.0"
+SH
+  chmod +x "$HOME/.local/bin/$1"
+  export PATH="$HOME/.local/bin:$PATH"
+}
+
+@test "a Node.js upgrade puts back the npm CLIs it removed, at the same version" {
   fake_mise "" '{}'
-  touch "$HOME/.local/bin/codex" "$HOME/.local/bin/copilot"
-  # Codex vanishes with the old Node; Copilot survives.
-  omawsl_orphan_tool_version_installed() {
-    if [[ "$1" == codex ]] && grep -q '^mise upgrade node' "$STUB_LOG"; then return 0; fi
-    echo "0.5.0"
-  }
+  npm_cli codex gone
+  npm_cli tree-sitter gone
+  npm_cli copilot stays
   omawsl_install_npm_cli_wrapper() { echo "npm-wrapper $*" >> "$STUB_LOG"; }
   run omawsl_language_tool_apply_update node
   [ "$status" -eq 0 ]
-  [ "$(stub_calls | grep '^npm-wrapper')" = "npm-wrapper @openai/codex@0.5.0 codex" ]
+  [ "$(stub_calls | grep '^npm-wrapper' | sort)" = $'npm-wrapper @openai/codex@0.5.0 codex\nnpm-wrapper tree-sitter-cli@0.5.0 tree-sitter' ]
+}
+
+@test "an npm CLI that can't be put back names a command that reinstalls it" {
+  fake_mise "" '{}'
+  npm_cli tree-sitter gone
+  omawsl_install_npm_cli_wrapper() { return 1; }
+  run omawsl_language_tool_apply_update node
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rm ~/.local/bin/tree-sitter && omawsl install editor neovim"* ]]
+}
+
+@test "every npm CLI omawsl installs is put back after a Node.js upgrade" {
+  local bin count=0
+  while read -r bin; do
+    count=$((count + 1))
+    [[ -n "${_OMAWSL_NPM_CLIS[$bin]+x}" ]] || { echo "missing: $bin"; return 1; }
+  done < <(grep -rhE '^ +omawsl_install_npm_cli_wrapper ' "$REPO_ROOT/install/terminal" | awk '{print $3}')
+  [ "$count" -eq "${#_OMAWSL_NPM_CLIS[@]}" ]
 }
 
 @test "the update step finishes under set -e with a language outdated" {

@@ -64,26 +64,40 @@ omawsl_language_tools_check() {
   mv "$result_file.tmp" "$result_file"
 }
 
-# Upgrades Node.js. Codex and Copilot live inside the mise Node that
+# npm CLIs omawsl keeps inside mise's Node (omawsl_install_npm_cli_wrapper), as
+# [bin]="<npm package> <slug to reinstall it with: omawsl install editor ...>".
+declare -gA _OMAWSL_NPM_CLIS=(
+  [codex]="@openai/codex codex"
+  [copilot]="@github/copilot gh-copilot"
+  [tree-sitter]="tree-sitter-cli neovim"
+)
+
+# omawsl_npm_cli_version <bin> - its version, or nothing if it doesn't run.
+omawsl_npm_cli_version() {
+  omawsl_extract_semver "$("$1" --version 2>/dev/null </dev/null || true)"
+}
+
+# Upgrades Node.js. The npm CLIs above live inside the mise Node that
 # `node@lts` resolves to, so when that is the version being replaced they go
-# with it. Puts back the version that was there: a new one is the user's pick.
+# with it. Puts back the versions that were there: a new one is the user's pick.
 _omawsl_language_upgrade_node() {
-  local slug bin version
-  local -A packages=([codex]="@openai/codex" [gh-copilot]="@github/copilot") before=()
-  for slug in codex gh-copilot; do
-    bin="${OMAWSL_ITEM_BIN[$slug]}"
+  local bin version package slug
+  local -A before=()
+  for bin in "${!_OMAWSL_NPM_CLIS[@]}"; do
     [[ -f "$HOME/.local/bin/$bin" ]] || continue
-    before["$slug"]="$(omawsl_orphan_tool_version_installed "$slug")"
+    before["$bin"]="$(omawsl_npm_cli_version "$bin")"
   done
 
   (cd "$HOME" && mise upgrade node) || return 1
 
-  for slug in "${!before[@]}"; do
-    version="${before[$slug]}"
+  for bin in "${!before[@]}"; do
+    version="${before[$bin]}"
     [[ -n "$version" ]] || continue
-    [[ -z "$(omawsl_orphan_tool_version_installed "$slug")" ]] || continue
-    omawsl_install_npm_cli_wrapper "${packages[$slug]}@$version" "${OMAWSL_ITEM_BIN[$slug]}" \
-      || echo "omawsl: couldn't put $(omawsl_item_label "$slug") back after the Node.js update - run: omawsl install editor $slug" >&2
+    [[ -z "$(omawsl_npm_cli_version "$bin")" ]] || continue
+    read -r package slug <<< "${_OMAWSL_NPM_CLIS[$bin]}"
+    # The installers skip a CLI whose wrapper exists, hence the rm.
+    omawsl_install_npm_cli_wrapper "$package@$version" "$bin" \
+      || echo "omawsl: couldn't put $bin back after the Node.js update - run: rm ~/.local/bin/$bin && omawsl install editor $slug" >&2
   done
 }
 
