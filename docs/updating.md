@@ -45,6 +45,14 @@ gets `mise upgrade <language>`. Good to know:
   packages you installed globally with `gem`, `npm` or `pip` have to be reinstalled after an
   upgrade.
 
+Codex CLI, GitHub Copilot CLI and Neovim's `tree-sitter` each run on one exact Node.js version
+that omawsl keeps in mise, whether or not you chose Node.js. Updating mise doesn't affect them.
+Codex and Copilot move to the current LTS version when you update them from the list.
+
+**Don't run `mise prune`** if you have any of these: mise sees that Node.js as unused, and
+deletes it along with them. To get one back, delete its file in `~/.local/bin` and run
+`omawsl install editor <codex, gh-copilot or neovim>`.
+
 Terraform is apt-managed, not mise. Run `sudo apt upgrade` yourself.
 
 ## Cloud CLIs

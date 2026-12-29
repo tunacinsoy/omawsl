@@ -479,12 +479,39 @@ omawsl_uninstall_apt_repo_package() {
   echo "omawsl: $label removed."
 }
 
+# omawsl_write_npm_cli_wrapper <bin_name> <node_version>
+omawsl_write_npm_cli_wrapper() {
+  local bin_name="$1" node_version="$2"
+  mkdir -p "$HOME/.local/bin"
+  cat > "$HOME/.local/bin/$bin_name" <<WRAPPER
+#!/usr/bin/env bash
+exec mise exec node@$node_version -- $bin_name "\$@"
+WRAPPER
+  chmod +x "$HOME/.local/bin/$bin_name"
+}
+
+# omawsl_npm_cli_node <bin_name>
+# The Node version <bin_name>'s wrapper runs it with, or "lts" without one.
+omawsl_npm_cli_node() {
+  local wrapper="$HOME/.local/bin/$1" text=""
+  [[ ! -f "$wrapper" ]] || text="$(< "$wrapper")"
+  if [[ "$text" =~ mise\ exec\ node@([^[:space:]]+)\ -- ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  else
+    echo lts
+  fi
+}
+
 # omawsl_install_npm_cli_wrapper <npm_package> <bin_name>
 # Installs <npm_package> globally via a private mise-managed Node runtime and
-# writes an executable wrapper in ~/.local/bin/<bin_name>.
+# writes an executable wrapper in ~/.local/bin/<bin_name>. The wrapper names
+# the exact Node the package went into: npm globals belong to one Node
+# version, and `lts` moves to another one when mise itself is updated (#49).
 omawsl_install_npm_cli_wrapper() {
-  local package="$1" bin_name="$2" npm_output line
-  npm_output="$(mise exec node@lts -- npm install -g "$package" 2>&1)" || {
+  local package="$1" bin_name="$2" node_version npm_output line
+  node_version="$(omawsl_extract_semver "$(mise exec node@lts -- node --version 2>/dev/null || true)")"
+  node_version="${node_version:-lts}"
+  npm_output="$(mise exec "node@$node_version" -- npm install -g "$package" 2>&1)" || {
     printf '%s\n' "$npm_output" >&2
     return 1
   }
@@ -495,19 +522,14 @@ omawsl_install_npm_cli_wrapper() {
     printf '%s\n' "$line"
   done <<< "$npm_output"
 
-  mkdir -p "$HOME/.local/bin"
-  cat > "$HOME/.local/bin/$bin_name" <<WRAPPER
-#!/usr/bin/env bash
-exec mise exec node@lts -- $bin_name "\$@"
-WRAPPER
-  chmod +x "$HOME/.local/bin/$bin_name"
+  omawsl_write_npm_cli_wrapper "$bin_name" "$node_version"
 }
 
 # omawsl_uninstall_npm_cli_wrapper <npm_package> <bin_name>
 omawsl_uninstall_npm_cli_wrapper() {
   local package="$1" bin_name="$2"
   if command -v mise &>/dev/null; then
-    mise exec node@lts -- npm uninstall -g "$package" || true
+    mise exec "node@$(omawsl_npm_cli_node "$bin_name")" -- npm uninstall -g "$package" || true
   fi
   rm -f "$HOME/.local/bin/$bin_name"
 }

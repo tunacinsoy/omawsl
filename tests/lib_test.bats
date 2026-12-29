@@ -349,3 +349,44 @@ NPM_OUTPUT
   [ "$status" -eq 0 ]
   [ "$output" = "26.04" ]
 }
+
+# --- npm CLI wrappers name one exact Node version (issue #49) ---
+
+fake_lts_node() {
+  export HOME="$BATS_TEST_TMPDIR/npm-home" FAKE_LTS="$1"
+  mkdir -p "$HOME"
+  mise() {
+    echo "mise $*" >> "$STUB_LOG"
+    [[ "$*" != *"node --version"* ]] || echo "v$FAKE_LTS"
+  }
+  export -f mise
+}
+
+@test "an npm CLI is installed in, and its wrapper runs on, the exact Node lts means now" {
+  fake_lts_node 24.19.0
+  omawsl_install_npm_cli_wrapper @github/copilot copilot
+  [[ "$(stub_calls)" == *"mise exec node@24.19.0 -- npm install -g @github/copilot"* ]]
+  grep -qF 'exec mise exec node@24.19.0 -- copilot "$@"' "$HOME/.local/bin/copilot"
+  [ "$(omawsl_npm_cli_node copilot)" = 24.19.0 ]
+}
+
+@test "reinstalling an npm CLI moves its wrapper to the Node lts means then" {
+  fake_lts_node 24.19.0
+  omawsl_install_npm_cli_wrapper @github/copilot copilot
+  export FAKE_LTS=26.15.1
+  omawsl_install_npm_cli_wrapper @github/copilot copilot
+  [ "$(omawsl_npm_cli_node copilot)" = 26.15.1 ]
+}
+
+@test "uninstalling an npm CLI uses the Node its wrapper names" {
+  fake_lts_node 24.19.0
+  omawsl_write_npm_cli_wrapper codex 24.19.0
+  omawsl_uninstall_npm_cli_wrapper @openai/codex codex
+  [[ "$(stub_calls)" == *"mise exec node@24.19.0 -- npm uninstall -g @openai/codex"* ]]
+  [ ! -e "$HOME/.local/bin/codex" ]
+}
+
+@test "omawsl_npm_cli_node says lts without a wrapper" {
+  export HOME="$BATS_TEST_TMPDIR/no-wrappers"
+  [ "$(omawsl_npm_cli_node copilot)" = lts ]
+}
