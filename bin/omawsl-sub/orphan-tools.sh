@@ -8,7 +8,7 @@ fi
 # An `omawsl update` started on older code sources this file right after
 # pulling, with the older lib.sh/items.sh already loaded; their load guards
 # would keep them, and the helpers below would be missing. Reload both then.
-if ! declare -F omawsl_github_api_get >/dev/null; then
+if ! declare -F omawsl_github_api_get omawsl_npm_cli_node >/dev/null; then
   unset _OMAWSL_LIB_LOADED _OMAWSL_ITEMS_LOADED
 fi
 # shellcheck source=../../install/lib.sh
@@ -140,8 +140,10 @@ omawsl_orphan_latest_from_github_tags() {
   sort -V <<< "$tags" | tail -n1
 }
 
+# omawsl_orphan_latest_from_npm <package> [bin_name]
+# Asks with the Node <bin_name> already runs on: `lts` could download another.
 omawsl_orphan_latest_from_npm() {
-  mise exec node@lts -- npm view "$1" version 2>/dev/null || echo ""
+  mise exec "node@$(omawsl_npm_cli_node "${2:-}")" -- npm view "$1" version 2>/dev/null || echo ""
 }
 
 omawsl_orphan_tool_version_installed() {
@@ -157,7 +159,7 @@ omawsl_orphan_tool_version_latest() {
   case "$kind" in
     github)      omawsl_orphan_latest_from_github "$target" ;;
     github-tags) omawsl_orphan_latest_from_github_tags "$target" ;;
-    npm)         omawsl_orphan_latest_from_npm "$target" ;;
+    npm)         omawsl_orphan_latest_from_npm "$target" "$(_omawsl_orphan_bin "$1")" ;;
     none)        echo "" ;;
   esac
 }

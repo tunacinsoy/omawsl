@@ -433,3 +433,11 @@ setup() {
   ' _ "$REPO_ROOT"
   [ "$status" -eq 0 ]
 }
+
+@test "looking up Codex's latest version uses the Node it runs on, not lts" {
+  omawsl_write_npm_cli_wrapper codex 24.19.0
+  mise() { echo "mise $*" >> "$STUB_LOG"; echo 9.9.9; }
+  export -f mise
+  [ "$(omawsl_orphan_tool_version_latest codex)" = 9.9.9 ]
+  [ "$(stub_calls)" = "mise exec node@24.19.0 -- npm view @openai/codex version" ]
+}

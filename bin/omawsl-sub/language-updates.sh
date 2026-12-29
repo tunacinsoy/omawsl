@@ -77,9 +77,8 @@ omawsl_npm_cli_version() {
   omawsl_extract_semver "$("$1" --version 2>/dev/null </dev/null || true)"
 }
 
-# Upgrades Node.js. The npm CLIs above live inside the mise Node that
-# `node@lts` resolves to, so when that is the version being replaced they go
-# with it. Puts back the versions that were there: a new one is the user's pick.
+# Upgrades Node.js. The npm CLIs above live inside one mise Node
+# version, so when that is the version being replaced they go with it. Puts back the versions that were there: a new one is the user's pick.
 _omawsl_language_upgrade_node() {
   local bin version package slug
   local -A before=()
