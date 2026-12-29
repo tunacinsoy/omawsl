@@ -38,6 +38,8 @@ gets `mise upgrade <language>`. Good to know:
 
 - If you pinned a version in mise's global config (e.g. `python = "3.13"`), the list only offers
   updates within it.
+- `omawsl install language <name>` never updates: a language you already have keeps its version.
+  If you installed it with mise yourself, that command adds it to the list.
 - Elixir runs on Erlang, which has its own row.
 - Ticking Ruby also installs the latest Rails, because gems belong to one Ruby version. Other
   packages you installed globally with `gem`, `npm` or `pip` have to be reinstalled after an

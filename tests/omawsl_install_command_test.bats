@@ -25,6 +25,7 @@ setup() {
   run omawsl_install_command language go
   [ "$status" -eq 0 ]
   [[ "$(stub_calls)" == *"mise use --global go@latest"* ]]
+  [[ "$(stub_calls)" != *"rust"* ]]
   [[ "$(omawsl_load_choice OMAWSL_LANGUAGES)" == "Rust,Go" ]]
 }
 
