@@ -79,7 +79,7 @@ setup() {
   [ "$(cat "$OMAWSL_HOME/version")" = "2" ]
   [[ "$(stub_calls)" == *"migrate-called"* ]]
   [[ "$(stub_calls)" == *"orphan-tools-update-called"* ]]
-  [[ "$output" == *"update complete"* ]]
+  [[ "$output" == *"omawsl itself is up to date"* ]]
 }
 
 @test "omawsl_update still runs orphan-tools updates when omawsl_migrate fails" {

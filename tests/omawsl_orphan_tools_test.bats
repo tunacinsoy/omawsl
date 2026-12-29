@@ -96,24 +96,6 @@ setup() {
   [ "$(omawsl_orphan_extract_semver "")" = "" ]
 }
 
-@test "omawsl_orphan_tools_format_line reports update available when versions differ" {
-  run omawsl_orphan_tools_format_line codex "0.38.1" "0.41.0"
-  [[ "$output" == *"Codex CLI"* ]]
-  [[ "$output" == *"current: 0.38.1"* ]]
-  [[ "$output" == *"latest: 0.41.0"* ]]
-  [[ "$output" == *"update available"* ]]
-}
-
-@test "omawsl_orphan_tools_format_line reports up to date when versions match" {
-  run omawsl_orphan_tools_format_line antigravity "2.1.0" "2.1.0"
-  [[ "$output" == *"up to date"* ]]
-}
-
-@test "omawsl_orphan_tools_format_line reports unknown when latest is empty" {
-  run omawsl_orphan_tools_format_line zellij "0.44.3" ""
-  [[ "$output" == *"unknown"* ]]
-}
-
 @test "omawsl_orphan_tool_apply_update dispatches to the right tool's steps function" {
   omawsl_codex_cli_install_steps() { echo "codex-updated" >> "$STUB_LOG"; }
   export -f omawsl_codex_cli_install_steps
@@ -369,100 +351,6 @@ setup() {
   [[ "$output" == *"zellij"* ]]
   [[ "$output" == *"codex"* ]]
   [[ "$output" != *"lazydocker"* ]]
-}
-
-@test "omawsl_orphan_tools_update no-ops cleanly when nothing needs attention (starship present, nothing else installed)" {
-  # starship is unconditionally included below even when
-  # omawsl_orphan_tools_installed_slugs finds nothing else - see
-  # omawsl_orphan_tools_update's own comment - so a genuine "nothing
-  # installed" no-op now requires starship itself to be present and
-  # already up to date, not merely absent from the picker list.
-  stub_hide_command zellij lazydocker opencode claude codex agy gh copilot herdr
-  stub_command starship
-  starship() { echo "starship 1.0.0"; }
-  export -f starship
-  omawsl_orphan_tool_version_latest() { echo "1.0.0"; }
-  export -f omawsl_orphan_tool_version_latest
-  run omawsl_orphan_tools_update
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"already up to date"* ]]
-}
-
-@test "omawsl_orphan_tools_update offers to recover a missing starship even when nothing else is installed" {
-  stub_hide_command zellij lazydocker opencode claude codex agy gh copilot starship herdr
-  gum_stub_init
-  omawsl_orphan_tool_version_latest() { echo "1.20.0"; }
-  export -f omawsl_orphan_tool_version_latest
-  omawsl_starship_install_steps() { echo "starship-recovered" >> "$STUB_LOG"; }
-  export -f omawsl_starship_install_steps
-  gum_stub_respond "$(omawsl_orphan_tools_format_line starship "" 1.20.0)"
-
-  run omawsl_orphan_tools_update
-  [ "$status" -eq 0 ]
-  [[ "$(stub_calls)" == *"gum choose"* ]]
-  [[ "$(stub_calls)" == *"starship-recovered"* ]]
-}
-
-@test "omawsl_orphan_tools_update skips the picker when everything is confirmed up to date" {
-  stub_hide_command lazydocker opencode claude codex agy gh copilot herdr
-  stub_command zellij starship
-  zellij() { echo "zellij 1.0.0"; }
-  export -f zellij
-  starship() { echo "starship 1.0.0"; }
-  export -f starship
-  omawsl_orphan_tool_version_latest() { echo "1.0.0"; }
-  export -f omawsl_orphan_tool_version_latest
-  run omawsl_orphan_tools_update
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"already up to date"* ]]
-  [[ "$(stub_calls)" != *"gum choose"* ]]
-}
-
-@test "omawsl_orphan_tools_update shows the picker, pre-selecting only outdated tools, and applies what's picked" {
-  stub_hide_command lazydocker opencode claude codex agy gh copilot herdr
-  stub_command zellij
-  gum_stub_init
-  zellij() { echo "zellij 1.0.0"; }
-  export -f zellij
-  omawsl_orphan_tool_version_latest() { echo "2.0.0"; }
-  export -f omawsl_orphan_tool_version_latest
-  omawsl_zellij_install_steps() { echo "zellij-updated" >> "$STUB_LOG"; }
-  export -f omawsl_zellij_install_steps
-  gum_stub_respond "$(omawsl_orphan_tools_format_line zellij 1.0.0 2.0.0)"
-
-  run omawsl_orphan_tools_update
-  [ "$status" -eq 0 ]
-  [[ "$(stub_calls)" == *"gum choose"* ]]
-  [[ "$(stub_calls)" == *"--selected"* ]]
-  [[ "$(stub_calls)" == *"zellij-updated"* ]]
-}
-
-@test "omawsl_orphan_tools_update still shows the picker when a tool is unknown, even with none confirmed outdated" {
-  stub_hide_command lazydocker opencode claude codex agy gh copilot herdr
-  stub_command zellij
-  gum_stub_init
-  zellij() { echo "zellij 1.0.0"; }
-  export -f zellij
-  omawsl_orphan_tool_version_latest() { echo ""; }
-  export -f omawsl_orphan_tool_version_latest
-  gum_stub_respond ""
-
-  run omawsl_orphan_tools_update
-  [ "$status" -eq 0 ]
-  [[ "$(stub_calls)" == *"gum choose"* ]]
-}
-
-@test "omawsl_orphan_tools_live_check eventually prints the resolved version line" {
-  local tmp_dir="$BATS_TEST_TMPDIR/live-check"
-  mkdir -p "$tmp_dir"
-  zellij() { echo "zellij 1.0.0"; }
-  export -f zellij
-  omawsl_orphan_tool_version_latest() { echo "2.0.0"; }
-  export -f omawsl_orphan_tool_version_latest
-  run omawsl_orphan_tools_live_check "$tmp_dir" 5 zellij
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"current: 1.0.0"* ]]
-  [[ "$output" == *"latest: 2.0.0"* ]]
 }
 
 @test "omawsl_orphan_tool_label returns Starship directly" {

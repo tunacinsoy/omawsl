@@ -122,9 +122,9 @@
       ```bash
       bin/omawsl update
       ```
-      Say: "This checks its own git history, then separately flags mise-managed languages, apt
-      packages, and the tools like opencode here with no native updater — real version checks
-      against GitHub/npm, not guesses. Picker's pre-checked for anything actually outdated."
+      Say: "This pulls omawsl itself, then lists what's outdated: tools like opencode here with no
+      native updater, and mise-managed languages — real version checks, not guesses. Nothing's
+      pre-ticked: a new release can be compromised, so each update is my choice."
       ⭐ Why this matters: omawsl is a full CLI you keep using, and the update story covers
       tools nothing else updates for you.
 

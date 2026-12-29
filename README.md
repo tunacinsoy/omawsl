@@ -82,7 +82,7 @@ curl -fsSL https://raw.githubusercontent.com/tunacinsoy/omawsl/master/boot.sh | 
 
 <table>
   <tr><td width="45%"><code>omawsl theme</code></td><td>Switch the look everywhere, Windows Terminal included</td></tr>
-  <tr><td><code>omawsl update</code></td><td>Update omawsl, runtimes and tools (<a href="docs/updating.md">how</a>)</td></tr>
+  <tr><td><code>omawsl update</code></td><td>Update omawsl, then pick which tools and languages to update (<a href="docs/updating.md">how</a>)</td></tr>
   <tr><td><code>omawsl install</code></td><td>Add something you skipped</td></tr>
   <tr><td><code>omawsl keys</code></td><td>Forgot a shortcut? Look it up (<a href="docs/keys.md">all keys</a>)</td></tr>
   <tr><td><code>omawsl multiplexer</code></td><td>Switch between zellij and <a href="docs/herdr.md">Herdr</a></td></tr>

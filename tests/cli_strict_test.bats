@@ -170,7 +170,7 @@ fake_migrations() {
   git clone -q "$origin" "$OMAWSL_HOME"
   echo "pulled" > "$seed/PULLED"
   # The pulled code says so, to tell its post-pull steps from this process's.
-  sed -i 's/update complete\./update complete (pulled code)./' "$seed/bin/omawsl-sub/update.sh"
+  sed -i 's/itself is up to date\./itself is up to date (pulled code)./' "$seed/bin/omawsl-sub/update.sh"
   git -C "$seed" add PULLED bin/omawsl-sub/update.sh
   git -C "$seed" commit -q -m next
   git -C "$seed" push -q origin master
@@ -184,7 +184,7 @@ fake_migrations() {
   run omawsl update
   [ "$status" -eq 0 ]
   [ -f "$OMAWSL_HOME/PULLED" ]
-  [[ "$output" == *"update complete (pulled code)."* ]]
+  [[ "$output" == *"itself is up to date (pulled code)."* ]]
 }
 
 # --- top level -------------------------------------------------------------
