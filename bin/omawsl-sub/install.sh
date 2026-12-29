@@ -34,10 +34,12 @@ omawsl_install_prompt_multi() {
   omawsl_join_csv "${lines[@]}"
 }
 
+# Only passes this run's picks on, so installing one language never touches
+# the ones picked before, while still saving the merged list.
 omawsl_install_apply_language() {
   local picked="$1" existing="$2" merged
   merged="$(omawsl_merge_csv "$existing" "$picked")"
-  export OMAWSL_LANGUAGES="$merged"
+  export OMAWSL_LANGUAGES="$picked"
   omawsl_save_choice OMAWSL_LANGUAGES "$merged"
   # shellcheck source=/dev/null
   source "$OMAWSL_ROOT_DIR/install/terminal/select-dev-language.sh"

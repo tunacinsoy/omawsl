@@ -16,7 +16,7 @@ Pick what to update:
 ```
 
 - `x` or Tab ticks a row, Enter confirms. Enter with nothing ticked, or Esc, updates nothing.
-- What's already current is only counted. If nothing is outdated, there's no list.
+- What's already current is only counted; `omawsl doctor` shows the installed versions. If nothing is outdated, there's no list.
 - `latest unknown` means the latest version couldn't be looked up, for example because GitHub
   didn't answer. Antigravity CLI publishes no version to check, so it always says this. Ticking
   the row installs the latest release.
@@ -38,6 +38,8 @@ gets `mise upgrade <language>`. Good to know:
 
 - If you pinned a version in mise's global config (e.g. `python = "3.13"`), the list only offers
   updates within it.
+- `omawsl install language <name>` never updates: a language you already have keeps its version.
+  If you installed it with mise yourself, that command adds it to the list.
 - Elixir runs on Erlang, which has its own row.
 - Ticking Ruby also installs the latest Rails, because gems belong to one Ruby version. Other
   packages you installed globally with `gem`, `npm` or `pip` have to be reinstalled after an

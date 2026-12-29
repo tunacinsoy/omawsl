@@ -261,11 +261,47 @@ setup() {
   [[ "$output" == *"omawsl update"* ]]
 }
 
-@test "omawsl_doctor stays silent about starship when it is installed" {
+@test "omawsl_doctor doesn't flag starship when it is installed" {
   stub_command starship
   run omawsl_doctor
   [ "$status" -eq 0 ]
-  [[ "$output" != *"Starship"* ]]
+  [[ "$output" == *"[OK]      Starship"* ]]
+  [[ "$output" != *"Starship not installed"* ]]
+}
+
+@test "omawsl_doctor shows the installed version of languages, tools and cloud CLIs" {
+  mise() { echo "python  3.14.2  ~/.config/mise/config.toml  latest"; }
+  terraform() { echo "Terraform v1.14.0"; }
+  az() { [[ "$1" == version ]] && echo '{ "azure-cli": "2.80.0" }'; }
+  zellij() { echo "zellij 0.43.1"; }
+  lazydocker() { echo "Version: 0.24.1"; }
+  export -f mise terraform az zellij lazydocker
+  run omawsl_doctor
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[OK]      Python 3.14.2"* ]]
+  [[ "$output" == *"[OK]      Terraform 1.14.0"* ]]
+  [[ "$output" == *"[OK]      Azure CLI 2.80.0"* ]]
+  [[ "$output" == *"[OK]      Zellij 0.43.1"* ]]
+  [[ "$output" == *"[OK]      LazyDocker 0.24.1"* ]]
+}
+
+@test "omawsl_doctor leaves out a version it can't read in time, and still reports the item" {
+  gcloud() { sleep 30; }
+  aws() { echo "aws-cli/2.30.0 Python/3.13"; }
+  export -f gcloud aws
+  omawsl_doctor_load_versions 1
+  [ -z "${_OMAWSL_DOCTOR_VERSIONS[gcp]}" ]
+  [ "${_OMAWSL_DOCTOR_VERSIONS[aws]}" = 2.30.0 ]
+  run _omawsl_doctor_ok gcp "GCP CLI"
+  [ "$output" = "  [OK]      GCP CLI" ]
+}
+
+@test "omawsl_doctor never runs VS Code or Cursor for a version" {
+  stub_command code
+  stub_command cursor
+  run omawsl_doctor
+  [ "$status" -eq 0 ]
+  [[ "$(stub_calls)" != *"code --version"* && "$(stub_calls)" != *"cursor --version"* ]]
 }
 
 @test "omawsl_doctor reports zellij as the multiplexer by default" {

@@ -11,6 +11,8 @@ source "$OMAWSL_ROOT_DIR/install/lib.sh"
 source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/items.sh"
 # shellcheck source=../../install/terminal/docker.sh
 source "$OMAWSL_ROOT_DIR/install/terminal/docker.sh"
+# shellcheck source=orphan-tools.sh
+source "$OMAWSL_ROOT_DIR/bin/omawsl-sub/orphan-tools.sh"
 
 _omawsl_doctor_choices_loaded=0
 _omawsl_doctor_mise_current_cache=""
@@ -37,10 +39,10 @@ omawsl_doctor_language_installed() {
       if [[ "$_omawsl_doctor_mise_current_cached" -eq 0 ]]; then
         _omawsl_doctor_mise_current_cached=1
         if command -v mise &>/dev/null; then
-          _omawsl_doctor_mise_current_cache="$(mise ls --current 2>/dev/null | awk '{print $1}')" || true
+          _omawsl_doctor_mise_current_cache="$(mise ls --current 2>/dev/null | awk '{print $1 "\t" $2}')" || true
         fi
       fi
-      omawsl_lines_has "$_omawsl_doctor_mise_current_cache" "$slug"
+      [[ $'\n'"$_omawsl_doctor_mise_current_cache" == *$'\n'"$slug"$'\t'* ]]
       ;;
     *) return 1 ;;
   esac
@@ -157,6 +159,70 @@ omawsl_doctor_vscode_build_mismatch() {
     "$(omawsl_doctor_vscode_build "$install" "$gui_commit")"
 }
 
+# Installed versions by slug, for one `omawsl_doctor` run.
+declare -gA _OMAWSL_DOCTOR_VERSIONS=()
+
+# The items whose version comes from running them. Not VS Code and Cursor:
+# those are Windows programs, which omawsl never starts.
+declare -ga _OMAWSL_DOCTOR_VERSION_SLUGS=(
+  terraform azure aws gcp neovim opencode claude codex gh-copilot antigravity
+  zellij herdr starship lazydocker
+)
+
+_omawsl_doctor_version_bin() {
+  if [[ "$1" == neovim ]]; then
+    echo nvim
+  else
+    printf '%s\n' "${OMAWSL_ITEM_BIN[$1]:-$1}"
+  fi
+}
+
+omawsl_doctor_read_version() {
+  local slug="$1" bin
+  bin="$(_omawsl_doctor_version_bin "$slug")"
+  case "$slug" in
+    # `az --version` also looks for updates online; `az version` doesn't.
+    azure) omawsl_extract_semver "$("$bin" version 2>/dev/null </dev/null || true)" ;;
+    *)     omawsl_extract_semver "$("$bin" --version 2>/dev/null </dev/null || true)" ;;
+  esac
+}
+
+# omawsl_doctor_load_versions [timeout_seconds]
+# Asks every installed item for its version at once, with one shared time
+# limit. A version that can't be read in time is left out.
+omawsl_doctor_load_versions() {
+  local deadline=$(( SECONDS + ${1:-5} )) tmp_dir slug version i remaining
+  local -a slugs=() pids=()
+  _OMAWSL_DOCTOR_VERSIONS=()
+  tmp_dir="$(mktemp -d)"
+  for slug in "${_OMAWSL_DOCTOR_VERSION_SLUGS[@]}"; do
+    command -v "$(_omawsl_doctor_version_bin "$slug")" &>/dev/null || continue
+    omawsl_doctor_read_version "$slug" > "$tmp_dir/$slug" &
+    slugs+=("$slug")
+    pids+=("$!")
+  done
+  for i in "${!pids[@]}"; do
+    remaining=$(( deadline - SECONDS ))
+    (( remaining > 0 )) || remaining=0
+    omawsl_orphan_wait_with_timeout "${pids[$i]}" "$remaining" || true
+    version=""
+    IFS= read -r version < "$tmp_dir/${slugs[$i]}" || true
+    _OMAWSL_DOCTOR_VERSIONS["${slugs[$i]}"]="$version"
+  done
+  rm -rf "$tmp_dir"
+}
+
+# _omawsl_doctor_ok <slug> <label> [suffix] - an [OK] line, with the version if known.
+_omawsl_doctor_ok() {
+  local slug="$1" label="$2" suffix="${3:-}" version="${_OMAWSL_DOCTOR_VERSIONS[$1]:-}" tool tool_version
+  if [[ -z "$version" ]]; then
+    while IFS=$'\t' read -r tool tool_version; do
+      [[ "$tool" != "$slug" ]] || version="$tool_version"
+    done <<< "$_omawsl_doctor_mise_current_cache"
+  fi
+  echo "  [OK]      $label${version:+ $version}$suffix"
+}
+
 # Reports every registered item that is installed (even if unselected) or
 # selected-but-missing; stays quiet about items neither selected nor installed.
 omawsl_doctor_report_category() {
@@ -168,7 +234,7 @@ omawsl_doctor_report_category() {
   for slug in "${_slugs[@]}"; do
     label="${OMAWSL_ITEM_LABEL[$slug]}"
     if "$check_fn" "$slug"; then
-      echo "  [OK]      $label"
+      _omawsl_doctor_ok "$slug" "$label"
       printed=1
     elif omawsl_list_has "$selected" "$label"; then
       echo "  [PENDING] $label - run: omawsl install $category $slug"
@@ -186,16 +252,28 @@ omawsl_doctor_report_multiplexer() {
     if ! command -v herdr &>/dev/null; then
       echo "  [PENDING] Herdr - run: omawsl multiplexer herdr (new terminals open zellij until then)"
     elif [[ -z "$autostart_line" ]]; then
-      echo "  [OK]      Herdr (preview)"
+      _omawsl_doctor_ok herdr Herdr " (preview)"
     fi
     if [[ -n "$autostart_line" ]]; then
       echo "  [PENDING] ~/.bashrc:$autostart_line starts zellij by itself - delete that line so new terminals open Herdr"
     fi
   elif command -v zellij &>/dev/null; then
-    echo "  [OK]      Zellij"
+    _omawsl_doctor_ok zellij Zellij
   else
     echo "  [PENDING] Zellij not installed - re-run install.sh"
   fi
+}
+
+# Starship and LazyDocker come with every install; a missing Starship is
+# reported at the end of omawsl_doctor.
+omawsl_doctor_report_terminal_tools() {
+  local slug printed=0
+  for slug in starship lazydocker; do
+    command -v "$slug" &>/dev/null || continue
+    [[ "$printed" -eq 1 ]] || printf '\nTerminal tools:\n'
+    printed=1
+    _omawsl_doctor_ok "$slug" "$(omawsl_orphan_tool_label "$slug")"
+  done
 }
 
 omawsl_doctor() {
@@ -207,6 +285,7 @@ omawsl_doctor() {
   _omawsl_doctor_storage_containers_cache=""
 
   echo "omawsl doctor - checking what's installed/configured:"
+  omawsl_doctor_load_versions
 
   local testing
   if testing="$(omawsl_testing_branch)"; then
@@ -242,6 +321,7 @@ omawsl_doctor() {
   echo
   echo "Terminal multiplexer:"
   omawsl_doctor_report_multiplexer
+  omawsl_doctor_report_terminal_tools
 
   local docker_mode
   docker_mode="$(_omawsl_doctor_choice OMAWSL_DOCKER_MODE)"
