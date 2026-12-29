@@ -89,7 +89,7 @@ omawsl_update_after_pull() {
     echo "omawsl: warning - migrate step failed; continuing with tool and language updates." >&2
   fi
 
-  echo "omawsl: update complete."
+  echo "omawsl: omawsl itself is up to date."
 
   if ! declare -F omawsl_orphan_tools_update >/dev/null; then
     # shellcheck source=orphan-tools.sh

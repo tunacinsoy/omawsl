@@ -8,7 +8,8 @@ are updated with `apt`.
 ## The list
 
 ```
-12 up to date. Pick what to update:
+omawsl: 10 up to date (8 tools, 2 languages).
+Pick what to update:
   • Zellij           0.43.1 → 0.44.0
   • Antigravity CLI  1.4.0 → latest unknown
   • Python           3.13.1 → 3.14.2

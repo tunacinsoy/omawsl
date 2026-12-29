@@ -267,6 +267,15 @@ _omawsl_join_labels() {
   printf '%s\n' "${joined//,/, }"
 }
 
+# _omawsl_update_count <tools> <languages> - "11 up to date (10 tools, 1 language)"
+_omawsl_update_count() {
+  local tools="$1" languages="$2" tool_word=tools language_word=languages
+  [[ "$tools" -ne 1 ]] || tool_word=tool
+  [[ "$languages" -ne 1 ]] || language_word=language
+  printf '%d up to date (%d %s, %d %s)\n' \
+    "$((tools + languages))" "$tools" "$tool_word" "$languages" "$language_word"
+}
+
 # Offers every outdated tool and language in one list, nothing ticked: a new
 # release can be compromised, so each update is the user's own choice. Tools
 # whose latest version can't be looked up are listed too, or they could never
@@ -294,13 +303,13 @@ omawsl_orphan_tools_update() {
   # Row keys are "tool:<slug>" and "language:<mise tool>", in display order.
   local -a keys=() waiting=() unknown=()
   local -A labels=() currents=() latests=()
-  local up_to_date=0 languages_checked=1 installed latest tool key
+  local current_tools=0 current_languages=0 languages_checked=1 installed latest tool key
   for slug in "${slugs[@]}"; do
     IFS= read -r latest < "$tmp_dir/$slug.result"
     installed="${latest%%$'\t'*}"
     latest="${latest#*$'\t'}"
     if [[ -n "$latest" && "$installed" == "$latest" ]]; then
-      up_to_date=$((up_to_date + 1))
+      current_tools=$((current_tools + 1))
       continue
     fi
     if [[ -z "$installed" ]] && ! omawsl_orphan_tool_installed "$slug"; then
@@ -321,7 +330,7 @@ omawsl_orphan_tools_update() {
   if [[ -f "$tmp_dir/languages" ]]; then
     while IFS=$'\t' read -r tool installed latest; do
       if [[ -z "$latest" ]]; then
-        up_to_date=$((up_to_date + 1))
+        current_languages=$((current_languages + 1))
         continue
       fi
       key="language:$tool"
@@ -337,11 +346,14 @@ omawsl_orphan_tools_update() {
   fi
   rm -rf "$tmp_dir"
 
+  # Printed rather than put in the list's header, which gum clears.
+  if (( current_tools + current_languages > 0 )); then
+    echo "omawsl: $(_omawsl_update_count "$current_tools" "$current_languages")."
+  fi
+
   if [[ "${#keys[@]}" -eq 0 ]]; then
     if [[ "$languages_checked" -eq 1 ]]; then
-      echo "omawsl: everything is already up to date."
-    else
-      echo "omawsl: $up_to_date up to date."
+      echo "omawsl: nothing to update."
     fi
     return 0
   fi
@@ -368,9 +380,8 @@ omawsl_orphan_tools_update() {
     row_keys["$row"]="$key"
   done
 
-  local header="Pick what to update:" picked status=0
-  [[ "$up_to_date" -eq 0 ]] || header="$up_to_date up to date. $header"
-  picked="$(gum choose --no-limit --header "$header" "${options[@]}")" || status=$?
+  local picked status=0
+  picked="$(gum choose --no-limit --header "Pick what to update:" "${options[@]}")" || status=$?
   case "$status" in
     0) ;;
     1|130) picked="" ;; # Esc, Ctrl-C

@@ -51,7 +51,7 @@ PYTHON_GO_OUTDATED='{"python":{"name":"python","current":"3.13.1","latest":"3.14
   fake_mise "go 1.25.0" '{}'
   run omawsl_orphan_tools_update
   [ "$status" -eq 0 ]
-  [[ "$output" == *"already up to date"* ]]
+  [[ "$output" == *"2 up to date (1 tool, 1 language)."*"nothing to update."* ]]
   [[ "$(stub_calls)" != *"gum"* ]]
 }
 
@@ -66,7 +66,7 @@ PYTHON_GO_OUTDATED='{"python":{"name":"python","current":"3.13.1","latest":"3.14
   [[ "$calls" == *"Zellij  0.9.0 → 1.0.0"* ]]
   [[ "$calls" == *"Python  3.13.1 → 3.14.2"* ]]
   [[ "$calls" == *"Go      1.24.0 → 1.25.0"* ]]
-  [[ "$calls" == *"--header 2 up to date. "* ]] # Starship and Node.js
+  [[ "$output" == *"2 up to date (1 tool, 1 language)."* ]] # Starship and Node.js
   [[ "$calls" != *"Starship"* && "$calls" != *"Node.js"* ]]
   [[ "$calls" != *"--selected"* ]]
 }
@@ -180,7 +180,7 @@ PYTHON_GO_OUTDATED='{"python":{"name":"python","current":"3.13.1","latest":"3.14
   run omawsl_orphan_tools_update
   [ "$status" -eq 0 ]
   [[ "$output" == *"couldn't check your languages"* ]]
-  [[ "$output" != *"everything is already up to date"* ]]
+  [[ "$output" != *"nothing to update"* ]]
 
   zellij_outdated
   run omawsl_orphan_tools_update
