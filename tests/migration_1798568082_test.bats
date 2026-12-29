@@ -40,6 +40,7 @@ migrate() { bash "$REPO_ROOT/migrations/1798568082.sh"; }
   lts_wrapper tree-sitter
   run migrate
   [ "$status" -eq 0 ]
+  [[ "$output" == *"copilot now runs on Node.js 24.19.0, and mise updates won't change that."* ]]
   [ "$(cat "$HOME/.local/bin/copilot")" = $'#!/usr/bin/env bash\nexec mise exec node@24.19.0 -- copilot "$@"' ]
   grep -q 'node@24.19.0 -- tree-sitter' "$HOME/.local/bin/tree-sitter"
   [ -x "$HOME/.local/bin/copilot" ]

@@ -47,7 +47,9 @@ gets `mise upgrade <language>`. Good to know:
 
 Codex CLI, GitHub Copilot CLI and Neovim's `tree-sitter` each run on one exact Node.js version
 that omawsl keeps in mise, whether or not you chose Node.js. Updating mise doesn't affect them.
-Codex and Copilot move to the current LTS version when you update them from the list.
+Codex and Copilot move to the current LTS version when you update them from the list. Which
+version that is comes from mise, so if a new Copilot needs a newer Node.js than it gets, run
+`mise self-update`, delete `~/.local/bin/copilot` and run `omawsl install editor gh-copilot`.
 
 **Don't run `mise prune`** if you have any of these: mise sees that Node.js as unused, and
 deletes it along with them. To get one back, delete its file in `~/.local/bin` and run

@@ -35,7 +35,7 @@ for entry in codex:codex copilot:gh-copilot tree-sitter:neovim; do
 
   if [[ -n "$found" ]]; then
     omawsl_write_npm_cli_wrapper "$bin" "$found"
-    echo "omawsl: $bin now always runs on Node.js $found."
+    echo "omawsl: $bin now runs on Node.js $found, and mise updates won't change that."
   else
     echo "omawsl: $bin isn't in any Node.js mise has - to reinstall it, run: rm ~/.local/bin/$bin && omawsl install editor ${entry#*:}" >&2
   fi
